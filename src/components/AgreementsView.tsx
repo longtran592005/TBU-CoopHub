@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BellRing,
   CalendarClock,
@@ -52,6 +52,7 @@ interface AgreementsViewProps {
   currentUser: User;
   pendingReminders: PendingReminder[];
   reminderLogs: ReminderLog[];
+  initialSelectedId?: string | null;
   onRefresh: () => Promise<void>;
   onToast: (message: string, tone?: "ok" | "error") => void;
 }
@@ -68,13 +69,20 @@ export function AgreementsView({
   currentUser,
   pendingReminders,
   reminderLogs,
+  initialSelectedId,
   onRefresh,
   onToast,
 }: AgreementsViewProps) {
   const [statusFilter, setStatusFilter] = useState<"ALL" | AgreementStatus>("ALL");
   const [selectedId, setSelectedId] = useState<string | null>(
-    agreements[0]?.id || null
+    initialSelectedId || agreements[0]?.id || null
   );
+
+  useEffect(() => {
+    if (initialSelectedId) {
+      setSelectedId(initialSelectedId);
+    }
+  }, [initialSelectedId]);
   const [showCreate, setShowCreate] = useState(false);
   const [newFileName, setNewFileName] = useState("");
   const [dispatching, setDispatching] = useState(false);

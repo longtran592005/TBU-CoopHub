@@ -97,6 +97,7 @@ export function CoopHubClient() {
   const [unauthenticated, setUnauthenticated] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>("dashboard");
+  const [selectedAgreementId, setSelectedAgreementId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [curPwd, setCurPwd] = useState("");
@@ -367,10 +368,17 @@ export function CoopHubClient() {
               activities={data.activities}
               evidences={data.evidences}
               partnerScores={data.partnerScores}
+              periodSnapshots={data.periodSnapshots || []}
               pendingReminders={data.pendingReminders}
               currentPeriod={currentPeriod}
+              currentUser={data.currentUser}
               units={data.units}
-              onNavigate={(tab) => setActiveTab(tab as TabKey)}
+              onNavigate={(tab, targetId) => {
+                if (tab === "agreements" && targetId) {
+                  setSelectedAgreementId(targetId);
+                }
+                setActiveTab(tab as TabKey);
+              }}
             />
           ) : null}
 
@@ -402,6 +410,7 @@ export function CoopHubClient() {
               currentUser={data.currentUser}
               pendingReminders={data.pendingReminders}
               reminderLogs={data.reminderLogs}
+              initialSelectedId={selectedAgreementId}
               onRefresh={fetchState}
               onToast={showToast}
             />

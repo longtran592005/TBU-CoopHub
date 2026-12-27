@@ -7,6 +7,7 @@ export interface RoleTaskItem {
   category: "THOA_THUAN" | "MINH_CHUNG" | "NHAC_HAN";
   priority: "HIGH" | "NORMAL";
   targetTab: "agreements" | "scoring";
+  targetId?: string;
 }
 
 export function buildMyTasks(
@@ -26,6 +27,7 @@ export function buildMyTasks(
           category: "THOA_THUAN",
           priority: "NORMAL",
           targetTab: "agreements",
+          targetId: ag.id,
         });
       }
     }
@@ -40,6 +42,7 @@ export function buildMyTasks(
           category: "THOA_THUAN",
           priority: "HIGH",
           targetTab: "agreements",
+          targetId: ag.id,
         });
       }
     }
@@ -51,6 +54,7 @@ export function buildMyTasks(
           category: "MINH_CHUNG",
           priority: "NORMAL",
           targetTab: "scoring",
+          targetId: ev.agreementId,
         });
       }
     }
@@ -65,6 +69,7 @@ export function buildMyTasks(
           category: "THOA_THUAN",
           priority: "HIGH",
           targetTab: "agreements",
+          targetId: ag.id,
         });
       }
     }
@@ -78,6 +83,7 @@ export function buildMyTasks(
         category: "NHAC_HAN",
         priority: r.thresholdDays <= 30 ? "HIGH" : "NORMAL",
         targetTab: "agreements",
+        targetId: r.agreementId,
       });
     }
   }

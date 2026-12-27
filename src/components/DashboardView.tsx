@@ -29,10 +29,14 @@ import {
   Evidence,
   Partner,
   PartnerScoreResult,
+  PeriodSnapshot,
   Unit,
+  User,
 } from "@/lib/types";
 import { PendingReminder } from "@/lib/reminders";
 import { formatDateVN } from "@/lib/format";
+import { comparePeriodScores, detectStaleAgreements } from "@/lib/analytics";
+import { buildMyTasks } from "@/lib/my-tasks";
 import { AccessBadge, ScoreBadge } from "./StatusBadges";
 import { EmptyState } from "./StateFeedback";
 
@@ -43,10 +47,12 @@ interface DashboardViewProps {
   activities: Activity[];
   evidences: Evidence[];
   partnerScores: PartnerScoreResult[];
+  periodSnapshots?: PeriodSnapshot[];
   pendingReminders: PendingReminder[];
   currentPeriod?: EvaluationPeriod;
+  currentUser?: User;
   units: Unit[];
-  onNavigate: (tab: string) => void;
+  onNavigate: (tab: string, targetId?: string) => void;
 }
 
 export function DashboardView({
@@ -56,12 +62,39 @@ export function DashboardView({
   activities,
   evidences,
   partnerScores,
+  periodSnapshots = [],
   pendingReminders,
   currentPeriod,
+  currentUser,
   units,
   onNavigate,
 }: DashboardViewProps) {
   const [expandedScoreId, setExpandedScoreId] = useState<string | null>(null);
+
+  const myTasks = useMemo(
+    () =>
+      currentUser
+        ? buildMyTasks(currentUser, agreements, evidences, pendingReminders)
+        : [],
+    [agreements, currentUser, evidences, pendingReminders]
+  );
+
+  const staleAlerts = useMemo(
+    () => detectStaleAgreements(agreements, activities, 120),
+    [agreements, activities]
+  );
+
+  const previousSnapshot = useMemo(() => {
+    const prev = periodSnapshots
+      .filter((s) => s.periodId !== currentPeriod?.id)
+      .sort((a, b) => b.lockedAt.localeCompare(a.lockedAt));
+    return prev[0];
+  }, [currentPeriod?.id, periodSnapshots]);
+
+  const periodComparisons = useMemo(
+    () => comparePeriodScores(previousSnapshot, partnerScores),
+    [partnerScores, previousSnapshot]
+  );
 
   const metrics = useMemo(() => {
     const awaitingApproval = agreements.filter((a) => a.status === "THAM_DINH").length;
@@ -393,6 +426,131 @@ export function DashboardView({
           >
             Xem thỏa thuận
           </button>
+        </section>
+      </div>
+
+      {/* Việc của tôi, Cảnh báo không hoạt động & So sánh kỳ */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <section className="flex flex-col rounded-2xl border border-[#DAE5F2] bg-white p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-[#0E243E]">Việc của tôi</h2>
+            <span className="tabular-nums rounded-full bg-[#EBF3FC] px-2.5 py-0.5 text-[11px] font-semibold text-[#16529A]">
+              {myTasks.length}
+            </span>
+          </div>
+          {myTasks.length === 0 ? (
+            <div className="rounded-xl bg-[#F4F8FC] p-4 text-xs text-[#46607C]">
+              Không có đầu việc chờ xử lý theo vai trò hiện tại.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {myTasks.slice(0, 6).map((task) => (
+                <button
+                  key={task.id}
+                  type="button"
+                  onClick={() => onNavigate(task.targetTab, task.targetId)}
+                  className="flex w-full items-start justify-between gap-2 rounded-xl border border-[#E4EDF7] bg-[#F8FBFF] p-3 text-left transition hover:border-[#C2D8F2] hover:bg-[#EFF6FE]"
+                >
+                  <span className="text-xs font-medium text-[#0E243E]">{task.title}</span>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      task.priority === "HIGH"
+                        ? "bg-[#FDECEB] text-[#A93328]"
+                        : "bg-[#EBF3FC] text-[#16529A]"
+                    }`}
+                  >
+                    {task.priority === "HIGH" ? "Ưu tiên" : "Xử lý"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="flex flex-col rounded-2xl border border-[#DAE5F2] bg-white p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-[#0E243E]">
+              Cảnh báo ít hoạt động
+            </h2>
+            <span className="tabular-nums rounded-full bg-[#FEF5E5] px-2.5 py-0.5 text-[11px] font-semibold text-[#9C5708]">
+              {staleAlerts.length}
+            </span>
+          </div>
+          {staleAlerts.length === 0 ? (
+            <div className="rounded-xl bg-[#F4F8FC] p-4 text-xs text-[#46607C]">
+              Tất cả thỏa thuận hiệu lực đều có hoạt động trong 120 ngày gần nhất.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {staleAlerts.slice(0, 5).map((alert) => (
+                <button
+                  key={alert.agreementId}
+                  type="button"
+                  onClick={() => onNavigate("agreements", alert.agreementId)}
+                  className="w-full rounded-xl border border-[#F3DFBC] bg-[#FFFBF2] p-3 text-left transition hover:border-[#E7C284]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="tabular-nums text-xs font-semibold text-[#9C5708]">
+                      {alert.agreementCode}
+                    </span>
+                    <span className="tabular-nums text-[11px] font-medium text-[#9C5708]">
+                      {alert.daysInactive} ngày
+                    </span>
+                  </div>
+                  <p className="mt-0.5 line-clamp-1 text-xs font-medium text-[#0E243E]">
+                    {alert.title}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#6B5430]">{alert.reason}</p>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="flex flex-col rounded-2xl border border-[#DAE5F2] bg-white p-5">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-[#0E243E]">So sánh kỳ trước</h2>
+            <span className="rounded-full bg-[#F1F5FA] px-2.5 py-0.5 text-[10px] font-medium text-[#5B7492]">
+              {previousSnapshot ? "Có bản chụp" : "Chưa có kỳ chốt"}
+            </span>
+          </div>
+          {!previousSnapshot ? (
+            <div className="rounded-xl bg-[#F4F8FC] p-4 text-xs text-[#46607C]">
+              Chưa có kỳ đánh giá đã chốt trước đó để so sánh tăng/giảm điểm.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {periodComparisons.slice(0, 5).map((row) => {
+                const partner = partnerMap.get(row.partnerId);
+                if (!partner) return null;
+                return (
+                  <button
+                    key={row.partnerId}
+                    type="button"
+                    onClick={() => onNavigate("scoring", row.partnerId)}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#E4EDF7] bg-[#F8FBFF] px-3 py-2.5 text-left transition hover:bg-[#EFF6FE]"
+                  >
+                    <span className="truncate text-xs font-medium text-[#0E243E]">
+                      {partner.name}
+                    </span>
+                    <span
+                      className={`tabular-nums shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        row.trend === "UP"
+                          ? "bg-[#E7F6F1] text-[#147257]"
+                          : row.trend === "DOWN"
+                          ? "bg-[#FDECEB] text-[#A93328]"
+                          : "bg-[#EDF2F7] text-[#4A627D]"
+                      }`}
+                    >
+                      {row.delta === null
+                        ? "—"
+                        : `${row.delta > 0 ? "+" : ""}${row.delta.toFixed(1)}`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
       </div>
 
