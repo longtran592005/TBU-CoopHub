@@ -249,9 +249,10 @@ export function computePartnerScoreFromChain(params: {
     0
   );
 
-  // Hoạt động thuộc các thỏa thuận hiệu lực của đối tác trong kỳ (theo activityDate)
+  // Hoạt động thuộc các thỏa thuận hiệu lực của đối tác trong kỳ (theo activityDate), bỏ qua hoạt động đã hủy
   const periodActivities = activities.filter(
     (act) =>
+      !act.cancelled &&
       act.partnerId === partnerId &&
       activeAgreementIds.has(act.agreementId) &&
       isDateInPeriod(act.activityDate, period)
@@ -259,7 +260,7 @@ export function computePartnerScoreFromChain(params: {
   const activityById = new Map(periodActivities.map((a) => [a.id, a]));
 
   const partnerCommitments = commitments.filter(
-    (c) => c.partnerId === partnerId && activeAgreementIds.has(c.agreementId)
+    (c) => !c.cancelled && c.partnerId === partnerId && activeAgreementIds.has(c.agreementId)
   );
   const commitmentById = new Map(partnerCommitments.map((c) => [c.id, c]));
 

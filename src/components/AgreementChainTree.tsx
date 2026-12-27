@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, Download, Plus, Upload } from "lucide-react";
+import { CheckCircle2, Download, Pencil, Plus, Upload, XCircle } from "lucide-react";
 import {
   Activity,
   Agreement,
@@ -56,6 +56,96 @@ export function AgreementChainTree({
   const [evValue, setEvValue] = useState("1");
   const [evFile, setEvFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+
+  // Sửa / Hủy cam kết
+  const [editCmId, setEditCmId] = useState<string | null>(null);
+  const [editCmTitle, setEditCmTitle] = useState("");
+  const [editCmTarget, setEditCmTarget] = useState("10");
+  const [editCmUnit, setEditCmUnit] = useState("");
+  const [cancelCmId, setCancelCmId] = useState<string | null>(null);
+  const [cancelCmReason, setCancelCmReason] = useState("");
+
+  // Sửa / Hủy hoạt động
+  const [editActId, setEditActId] = useState<string | null>(null);
+  const [editActTitle, setEditActTitle] = useState("");
+  const [editActDate, setEditActDate] = useState("");
+  const [cancelActId, setCancelActId] = useState<string | null>(null);
+  const [cancelActReason, setCancelActReason] = useState("");
+
+  async function handleSaveCommitmentEdit(e: React.FormEvent, id: string) {
+    e.preventDefault();
+    const res = await fetch("/api/commitments", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id,
+        title: editCmTitle,
+        targetValue: Number(editCmTarget),
+        unitLabel: editCmUnit,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      onToast(data.error || "Không thể cập nhật cam kết.", "error");
+      return;
+    }
+    setEditCmId(null);
+    onToast("Đã cập nhật cam kết và tính lại điểm.");
+    await onRefresh();
+  }
+
+  async function handleCancelCommitment(e: React.FormEvent, id: string) {
+    e.preventDefault();
+    const res = await fetch("/api/commitments", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, cancelled: true, cancelReason: cancelCmReason }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      onToast(data.error || "Không thể hủy cam kết.", "error");
+      return;
+    }
+    setCancelCmId(null);
+    setCancelCmReason("");
+    onToast("Đã hủy cam kết kèm lý do và tính lại điểm.");
+    await onRefresh();
+  }
+
+  async function handleSaveActivityEdit(e: React.FormEvent, id: string) {
+    e.preventDefault();
+    const res = await fetch("/api/activities", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, title: editActTitle, activityDate: editActDate }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      onToast(data.error || "Không thể cập nhật hoạt động.", "error");
+      return;
+    }
+    setEditActId(null);
+    onToast("Đã cập nhật hoạt động và tính lại điểm.");
+    await onRefresh();
+  }
+
+  async function handleCancelActivity(e: React.FormEvent, id: string) {
+    e.preventDefault();
+    const res = await fetch("/api/activities", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, cancelled: true, cancelReason: cancelActReason }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      onToast(data.error || "Không thể hủy hoạt động.", "error");
+      return;
+    }
+    setCancelActId(null);
+    setCancelActReason("");
+    onToast("Đã hủy hoạt động kèm lý do và tính lại điểm.");
+    await onRefresh();
+  }
 
   const agCommitments = commitments.filter((c) => c.agreementId === agreement.id);
 
@@ -226,27 +316,126 @@ export function AgreementChainTree({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <span className="rounded bg-[#EBF3FC] px-1.5 py-0.5 text-[10px] font-semibold text-[#16529A]">
-                      Cam kết
-                    </span>
-                    <p className="mt-1 text-sm font-semibold text-[#0F2744]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded bg-[#EBF3FC] px-1.5 py-0.5 text-[10px] font-semibold text-[#16529A]">
+                        Cam kết
+                      </span>
+                      {cm.cancelled ? (
+                        <span className="rounded bg-[#FDECEB] px-1.5 py-0.5 text-[10px] font-semibold text-[#A93328]">
+                          Đã hủy
+                        </span>
+                      ) : null}
+                    </div>
+                    <p
+                      className={`mt-1 text-sm font-semibold ${
+                        cm.cancelled ? "line-through text-[#748BA6]" : "text-[#0F2744]"
+                      }`}
+                    >
                       {cm.title}{" "}
                       <span className="tabular-nums font-normal text-[#5B7492]">
                         ({cm.targetValue} {cm.unitLabel})
                       </span>
                     </p>
+                    {cm.cancelled && cm.cancelReason ? (
+                      <p className="mt-0.5 text-[11px] text-[#A93328]">
+                        Lý do hủy: {cm.cancelReason}
+                      </p>
+                    ) : null}
                   </div>
-                  {canEdit ? (
-                    <button
-                      type="button"
-                      onClick={() => setActiveCmId(activeCmId === cm.id ? null : cm.id)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-[#16529A] border border-[#DCE6F2] hover:bg-[#F2F7FD]"
-                    >
-                      <Plus className="h-3 w-3" aria-hidden="true" />
-                      Hoạt động
-                    </button>
+                  {canEdit && !cm.cancelled ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditCmId(editCmId === cm.id ? null : cm.id);
+                          setEditCmTitle(cm.title);
+                          setEditCmTarget(String(cm.targetValue));
+                          setEditCmUnit(cm.unitLabel);
+                          setCancelCmId(null);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#DCE6F2] bg-white px-2 py-1 text-[11px] font-medium text-[#435B78] hover:bg-[#F2F7FD]"
+                      >
+                        <Pencil className="h-3 w-3" aria-hidden="true" />
+                        Sửa
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCancelCmId(cancelCmId === cm.id ? null : cm.id);
+                          setEditCmId(null);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#F4C7C3] bg-[#FFF5F5] px-2 py-1 text-[11px] font-medium text-[#A93328] hover:bg-[#FDECEB]"
+                      >
+                        <XCircle className="h-3 w-3" aria-hidden="true" />
+                        Hủy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveCmId(activeCmId === cm.id ? null : cm.id)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-[#16529A] border border-[#DCE6F2] hover:bg-[#F2F7FD]"
+                      >
+                        <Plus className="h-3 w-3" aria-hidden="true" />
+                        Hoạt động
+                      </button>
+                    </div>
                   ) : null}
                 </div>
+
+                {editCmId === cm.id ? (
+                  <form
+                    onSubmit={(e) => handleSaveCommitmentEdit(e, cm.id)}
+                    className="mt-2.5 grid grid-cols-1 gap-2 rounded-lg border border-[#D4E3F4] bg-white p-2.5 text-xs sm:grid-cols-[2fr_0.7fr_0.9fr_auto]"
+                  >
+                    <input
+                      required
+                      value={editCmTitle}
+                      onChange={(e) => setEditCmTitle(e.target.value)}
+                      className="rounded-lg border border-[#DCE6F2] px-2.5 py-1.5"
+                    />
+                    <input
+                      required
+                      type="number"
+                      min={1}
+                      value={editCmTarget}
+                      onChange={(e) => setEditCmTarget(e.target.value)}
+                      className="tabular-nums rounded-lg border border-[#DCE6F2] px-2.5 py-1.5"
+                    />
+                    <input
+                      required
+                      value={editCmUnit}
+                      onChange={(e) => setEditCmUnit(e.target.value)}
+                      className="rounded-lg border border-[#DCE6F2] px-2.5 py-1.5"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-[#16529A] px-3 py-1.5 font-semibold text-white"
+                    >
+                      Lưu sửa
+                    </button>
+                  </form>
+                ) : null}
+
+                {cancelCmId === cm.id ? (
+                  <form
+                    onSubmit={(e) => handleCancelCommitment(e, cm.id)}
+                    className="mt-2.5 flex flex-wrap gap-2 rounded-lg border border-[#F4C7C3] bg-[#FFF5F5] p-2.5 text-xs"
+                  >
+                    <input
+                      required
+                      minLength={3}
+                      value={cancelCmReason}
+                      onChange={(e) => setCancelCmReason(e.target.value)}
+                      placeholder="Nhập lý do hủy cam kết (bắt buộc)..."
+                      className="flex-1 rounded-lg border border-[#F4C7C3] bg-white px-2.5 py-1.5"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-[#A93328] px-3 py-1.5 font-semibold text-white"
+                    >
+                      Xác nhận hủy
+                    </button>
+                  </form>
+                ) : null}
 
                 {activeCmId === cm.id ? (
                   <form
@@ -286,23 +475,114 @@ export function AgreementChainTree({
                       return (
                         <div key={act.id} className="rounded-lg bg-white p-2.5 border border-[#E6EEF7]">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-xs font-semibold text-[#0E243E]">
-                              Hoạt động: {act.title}{" "}
-                              <span className="tabular-nums font-normal text-[#647C99]">
-                                • Q{act.quarter} ({formatDateVN(act.activityDate)})
-                              </span>
-                            </p>
-                            {canEdit ? (
-                              <button
-                                type="button"
-                                onClick={() => setActiveActId(activeActId === act.id ? null : act.id)}
-                                className="inline-flex items-center gap-1 rounded bg-[#F2F7FD] px-2 py-0.5 text-[11px] font-medium text-[#16529A]"
+                            <div>
+                              <p
+                                className={`text-xs font-semibold ${
+                                  act.cancelled ? "line-through text-[#748BA6]" : "text-[#0E243E]"
+                                }`}
                               >
-                                <Upload className="h-3 w-3" aria-hidden="true" />
-                                Minh chứng
-                              </button>
+                                Hoạt động: {act.title}{" "}
+                                <span className="tabular-nums font-normal text-[#647C99]">
+                                  • Q{act.quarter} ({formatDateVN(act.activityDate)})
+                                </span>
+                                {act.cancelled ? (
+                                  <span className="ml-1.5 rounded bg-[#FDECEB] px-1.5 py-0.5 text-[10px] font-semibold text-[#A93328] no-underline">
+                                    Đã hủy
+                                  </span>
+                                ) : null}
+                              </p>
+                              {act.cancelled && act.cancelReason ? (
+                                <p className="text-[11px] text-[#A93328]">
+                                  Lý do hủy: {act.cancelReason}
+                                </p>
+                              ) : null}
+                            </div>
+                            {canEdit && !act.cancelled ? (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditActId(editActId === act.id ? null : act.id);
+                                    setEditActTitle(act.title);
+                                    setEditActDate(act.activityDate);
+                                    setCancelActId(null);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded border border-[#DCE6F2] bg-white px-2 py-0.5 text-[11px] font-medium text-[#435B78]"
+                                >
+                                  <Pencil className="h-3 w-3" aria-hidden="true" />
+                                  Sửa
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCancelActId(cancelActId === act.id ? null : act.id);
+                                    setEditActId(null);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded border border-[#F4C7C3] bg-[#FFF5F5] px-2 py-0.5 text-[11px] font-medium text-[#A93328]"
+                                >
+                                  <XCircle className="h-3 w-3" aria-hidden="true" />
+                                  Hủy
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveActId(activeActId === act.id ? null : act.id)}
+                                  className="inline-flex items-center gap-1 rounded bg-[#F2F7FD] px-2 py-0.5 text-[11px] font-medium text-[#16529A]"
+                                >
+                                  <Upload className="h-3 w-3" aria-hidden="true" />
+                                  Minh chứng
+                                </button>
+                              </div>
                             ) : null}
                           </div>
+
+                          {editActId === act.id ? (
+                            <form
+                              onSubmit={(e) => handleSaveActivityEdit(e, act.id)}
+                              className="mt-2 grid grid-cols-1 gap-2 rounded-lg border border-[#D4E3F4] bg-[#F7FAFE] p-2 text-xs sm:grid-cols-[1.8fr_1fr_auto]"
+                            >
+                              <input
+                                required
+                                value={editActTitle}
+                                onChange={(e) => setEditActTitle(e.target.value)}
+                                className="rounded-lg border border-[#DCE6F2] bg-white px-2.5 py-1.5"
+                              />
+                              <input
+                                required
+                                type="date"
+                                value={editActDate}
+                                onChange={(e) => setEditActDate(e.target.value)}
+                                className="rounded-lg border border-[#DCE6F2] bg-white px-2.5 py-1.5"
+                              />
+                              <button
+                                type="submit"
+                                className="rounded-lg bg-[#16529A] px-3 py-1.5 font-semibold text-white"
+                              >
+                                Lưu sửa
+                              </button>
+                            </form>
+                          ) : null}
+
+                          {cancelActId === act.id ? (
+                            <form
+                              onSubmit={(e) => handleCancelActivity(e, act.id)}
+                              className="mt-2 flex flex-wrap gap-2 rounded-lg border border-[#F4C7C3] bg-[#FFF5F5] p-2 text-xs"
+                            >
+                              <input
+                                required
+                                minLength={3}
+                                value={cancelActReason}
+                                onChange={(e) => setCancelActReason(e.target.value)}
+                                placeholder="Nhập lý do hủy hoạt động (bắt buộc)..."
+                                className="flex-1 rounded-lg border border-[#F4C7C3] bg-white px-2.5 py-1.5"
+                              />
+                              <button
+                                type="submit"
+                                className="rounded-lg bg-[#A93328] px-3 py-1.5 font-semibold text-white"
+                              >
+                                Xác nhận hủy
+                              </button>
+                            </form>
+                          ) : null}
 
                           {activeActId === act.id ? (
                             <form
