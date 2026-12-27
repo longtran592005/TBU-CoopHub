@@ -18,6 +18,8 @@ import {
 import { AccessBadge } from "./StatusBadges";
 import { EmptyState } from "./StateFeedback";
 import { PartnerDetailView } from "./PartnerDetailView";
+import { PaginationBar } from "./ListControls";
+import { filterSortPaginate } from "@/lib/list-utils";
 
 interface PartnersViewProps {
   partners: Partner[];
@@ -48,6 +50,8 @@ export function PartnersView({
   const [query, setQuery] = useState("");
   const [scopeFilter, setScopeFilter] = useState<"ALL" | PartnerScope>("ALL");
   const [typeFilter, setTypeFilter] = useState<"ALL" | PartnerType>("ALL");
+  const [sortBy, setSortBy] = useState<"name-asc" | "name-desc" | "newest">("newest");
+  const [page, setPage] = useState(1);
   const [showCreate, setShowCreate] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -60,16 +64,22 @@ export function PartnersView({
   const [contactEmail, setContactEmail] = useState("");
   const [notes, setNotes] = useState("");
 
-  const filtered = partners.filter((p) => {
-    const matchesQ =
-      !query.trim() ||
-      `${p.name} ${p.country} ${p.notes || ""}`
-        .toLowerCase()
-        .includes(query.toLowerCase());
-    const matchesScope = scopeFilter === "ALL" || p.scope === scopeFilter;
-    const matchesType = typeFilter === "ALL" || p.type === typeFilter;
-    return matchesQ && matchesScope && matchesType;
+  const paginated = filterSortPaginate({
+    items: partners,
+    query,
+    getSearchText: (p) => `${p.name} ${p.country} ${p.notes || ""}`,
+    predicate: (p) =>
+      (scopeFilter === "ALL" || p.scope === scopeFilter) &&
+      (typeFilter === "ALL" || p.type === typeFilter),
+    compareFn: (a, b) => {
+      if (sortBy === "name-asc") return a.name.localeCompare(b.name, "vi");
+      if (sortBy === "name-desc") return b.name.localeCompare(a.name, "vi");
+      return b.createdAt.localeCompare(a.createdAt);
+    },
+    page,
+    pageSize: 6,
   });
+  const filtered = paginated.items;
 
   const getUnitName = (unitId: string) =>
     units.find((u) => u.id === unitId)?.shortName || unitId;
@@ -190,6 +200,19 @@ export function PartnersView({
             </option>
           ))}
         </select>
+        <select
+          value={sortBy}
+          onChange={(e) => {
+            setSortBy(e.target.value as "name-asc" | "name-desc" | "newest");
+            setPage(1);
+          }}
+          className="rounded-xl border border-[#DCE6F2] bg-[#F8FBFF] px-3 py-2 text-sm text-[#0F2744]"
+          aria-label="Sắp xếp đối tác"
+        >
+          <option value="newest">Mới nhất</option>
+          <option value="name-asc">Tên A → Z</option>
+          <option value="name-desc">Tên Z → A</option>
+        </select>
       </div>
 
       {/* Lưới thẻ đối tác */}
@@ -251,9 +274,19 @@ export function PartnersView({
             setQuery("");
             setScopeFilter("ALL");
             setTypeFilter("ALL");
+            setPage(1);
           }}
         />
-      ) : null}
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-[#DCE6F2] bg-white">
+          <PaginationBar
+            page={paginated.page}
+            totalPages={paginated.totalPages}
+            total={paginated.total}
+            onPageChange={setPage}
+          />
+        </div>
+      )}
 
       {/* Modal thêm đối tác */}
       {showCreate ? (
