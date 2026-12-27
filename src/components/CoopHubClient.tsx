@@ -6,6 +6,7 @@ import {
   Bell,
   Building2,
   FileSignature,
+  Globe2,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -13,6 +14,7 @@ import {
   ScrollText,
   Sparkles,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import {
@@ -39,12 +41,16 @@ import { FloatingAiChat } from "./FloatingAiChat";
 import { LoginView } from "./LoginView";
 import { DashboardSkeleton, ErrorBanner } from "./StateFeedback";
 import { AdminUsersView } from "./AdminUsersView";
+import { NetworkMapView } from "./NetworkMapView";
+import { FundsView } from "./FundsView";
 
 type TabKey =
   | "dashboard"
   | "partners"
   | "agreements"
   | "scoring"
+  | "network"
+  | "funds"
   | "ai"
   | "admin"
   | "audit";
@@ -78,6 +84,8 @@ const NAV_ITEMS: Array<{
   { key: "partners", label: "Đối tác", group: "Hợp tác", icon: Building2 },
   { key: "agreements", label: "Thỏa thuận & Quy trình", group: "Hợp tác", icon: FileSignature },
   { key: "scoring", label: "Cam kết & Chấm điểm", group: "Đánh giá", icon: Award },
+  { key: "network", label: "Bản đồ mạng lưới", group: "Đánh giá", icon: Globe2 },
+  { key: "funds", label: "Quỹ & Học bổng", group: "Đánh giá", icon: Wallet },
   { key: "ai", label: "Trợ lý AI", group: "Hệ thống", icon: Sparkles },
   { key: "admin", label: "Quản trị tài khoản", group: "Hệ thống", icon: Users },
   { key: "audit", label: "Nhật ký & Hướng dẫn", group: "Hệ thống", icon: ScrollText },
@@ -405,6 +413,21 @@ export function CoopHubClient() {
               currentUser={data.currentUser}
               onRefresh={fetchState}
               onToast={showToast}
+            />
+          ) : null}
+
+          {activeTab === "network" ? (
+            <NetworkMapView
+              partners={data.partners}
+              agreements={data.agreements}
+              units={data.units}
+            />
+          ) : null}
+
+          {activeTab === "funds" ? (
+            <FundsView
+              partners={data.partners}
+              agreements={data.agreements}
             />
           ) : null}
 
