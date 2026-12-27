@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { Download, RotateCcw, ScrollText, ClipboardList } from "lucide-react";
 import { AuditLog, Unit, User } from "@/lib/types";
+import { filterSortPaginate } from "@/lib/list-utils";
+import { PaginationBar } from "./ListControls";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 interface AuditAndGuideViewProps {
@@ -26,6 +28,16 @@ export function AuditAndGuideView({
 }: AuditAndGuideViewProps) {
   const [resetting, setResetting] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [logQuery, setLogQuery] = useState("");
+  const [logPage, setLogPage] = useState(1);
+
+  const pagedLogs = filterSortPaginate({
+    items: auditLogs,
+    query: logQuery,
+    getSearchText: (l) => `${l.summary} ${l.actorName} ${l.action}`,
+    page: logPage,
+    pageSize: 10,
+  });
 
   async function handleResetDemo() {
     setResetting(true);
@@ -190,14 +202,26 @@ export function AuditAndGuideView({
 
       {/* Nhật ký thay đổi */}
       <section className="overflow-hidden rounded-2xl border border-[#DCE6F2] bg-white">
-        <div className="flex items-center gap-2 border-b border-[#E7EEF7] px-5 py-4">
-          <ScrollText className="h-4 w-4 text-[#1B5AA6]" aria-hidden="true" />
-          <h3 className="text-base font-semibold text-[#0F2744]">
-            Nhật ký thay đổi (Audit Log)
-          </h3>
+        <div className="flex flex-col gap-2.5 border-b border-[#E7EEF7] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            <ScrollText className="h-4 w-4 text-[#1B5AA6]" aria-hidden="true" />
+            <h3 className="text-base font-semibold text-[#0F2744]">
+              Nhật ký thay đổi (Audit Log)
+            </h3>
+          </div>
+          <input
+            type="search"
+            value={logQuery}
+            onChange={(e) => {
+              setLogQuery(e.target.value);
+              setLogPage(1);
+            }}
+            placeholder="Tìm nhật ký..."
+            className="rounded-xl border border-[#DCE6F2] bg-[#F8FBFF] px-3 py-1.5 text-xs text-[#0E243E] sm:w-64"
+          />
         </div>
         <div className="divide-y divide-[#EEF3F9]">
-          {auditLogs.map((log) => (
+          {pagedLogs.items.map((log) => (
             <div
               key={log.id}
               className="flex flex-col gap-1 px-5 py-3.5 text-sm sm:flex-row sm:items-center sm:justify-between"
@@ -214,6 +238,12 @@ export function AuditAndGuideView({
             </div>
           ))}
         </div>
+        <PaginationBar
+          page={pagedLogs.page}
+          totalPages={pagedLogs.totalPages}
+          total={pagedLogs.total}
+          onPageChange={setLogPage}
+        />
       </section>
       <ConfirmDialog
         open={confirmResetOpen}

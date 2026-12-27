@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Building2, KeyRound, Lock, Plus, Unlock, Users } from "lucide-react";
 import { ROLE_LABELS, Role, Unit, User } from "@/lib/types";
+import { filterSortPaginate } from "@/lib/list-utils";
+import { PaginationBar } from "./ListControls";
 
 interface AdminUsersViewProps {
   onToast: (message: string, tone?: "ok" | "error") => void;
@@ -27,6 +29,17 @@ export function AdminUsersView({ onToast, onRefreshParent }: AdminUsersViewProps
 
   const [resetId, setResetId] = useState<string | null>(null);
   const [resetPass, setResetPass] = useState("");
+  const [userQuery, setUserQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<"ALL" | Role>("ALL");
+  const [userPage, setUserPage] = useState(1);
+
+  const pagedUsers = filterSortPaginate({
+    items: users.filter((u) => roleFilter === "ALL" || u.role === roleFilter),
+    query: userQuery,
+    getSearchText: (u) => `${u.fullName} ${u.email} ${u.title}`,
+    page: userPage,
+    pageSize: 8,
+  });
 
   const load = useCallback(async () => {
     const res = await fetch("/api/admin/users", { cache: "no-store" });
@@ -169,8 +182,35 @@ export function AdminUsersView({ onToast, onRefreshParent }: AdminUsersViewProps
           </button>
         </form>
 
-        <div className="mt-4 divide-y divide-[#EEF3F9]">
-          {users.map((u) => (
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <input
+            type="search"
+            value={userQuery}
+            onChange={(e) => {
+              setUserQuery(e.target.value);
+              setUserPage(1);
+            }}
+            placeholder="Tìm họ tên, email, chức danh..."
+            className="flex-1 rounded-lg border border-[#DCE6F2] bg-white px-3 py-1.5 text-xs"
+          />
+          <select
+            value={roleFilter}
+            onChange={(e) => {
+              setRoleFilter(e.target.value as "ALL" | Role);
+              setUserPage(1);
+            }}
+            aria-label="Lọc theo vai trò"
+            className="rounded-lg border border-[#DCE6F2] bg-white px-3 py-1.5 text-xs"
+          >
+            <option value="ALL">Tất cả vai trò</option>
+            {Object.entries(ROLE_LABELS).map(([k, label]) => (
+              <option key={k} value={k}>{label}</option>
+            ))}
+          </select>
+        </div>
+
+        <div className="mt-3 divide-y divide-[#EEF3F9]">
+          {pagedUsers.items.map((u) => (
             <div key={u.id} className="flex flex-col gap-2 py-3 text-sm md:flex-row md:items-center md:justify-between">
               <div>
                 <p className="font-semibold text-[#0F2744]">
@@ -216,6 +256,14 @@ export function AdminUsersView({ onToast, onRefreshParent }: AdminUsersViewProps
               </div>
             </div>
           ))}
+        </div>
+        <div className="mt-2">
+          <PaginationBar
+            page={pagedUsers.page}
+            totalPages={pagedUsers.totalPages}
+            total={pagedUsers.total}
+            onPageChange={setUserPage}
+          />
         </div>
 
         {resetId ? (

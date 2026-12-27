@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { filterSortPaginate } from "@/lib/list-utils";
+import { PaginationBar } from "./ListControls";
 import {
   BellRing,
   CalendarClock,
@@ -74,6 +76,9 @@ export function AgreementsView({
   onToast,
 }: AgreementsViewProps) {
   const [statusFilter, setStatusFilter] = useState<"ALL" | AgreementStatus>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [unitFilter, setUnitFilter] = useState<string>("ALL");
+  const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(
     initialSelectedId || agreements[0]?.id || null
   );
@@ -95,11 +100,20 @@ export function AgreementsView({
   const [accessLevel, setAccessLevel] = useState<"CONG_KHAI" | "HAN_CHE">("CONG_KHAI");
   const [summary, setSummary] = useState("");
 
-  const filtered = agreements.filter(
-    (a) => statusFilter === "ALL" || a.status === statusFilter
-  );
+  const filtered = agreements.filter((a) => {
+    if (statusFilter !== "ALL" && a.status !== statusFilter) return false;
+    if (unitFilter !== "ALL" && a.unitId !== unitFilter) return false;
+    return true;
+  });
+  const pagedAgreements = filterSortPaginate({
+    items: filtered,
+    query: searchQuery,
+    getSearchText: (a) => `${a.code} ${a.title} ${partners.find((p) => p.id === a.partnerId)?.name || ""}`,
+    page,
+    pageSize: 6,
+  });
   const selected =
-    filtered.find((a) => a.id === selectedId) || filtered[0] || null;
+    filtered.find((a) => a.id === selectedId) || pagedAgreements.items[0] || filtered[0] || null;
 
   const getPartnerName = (id: string) =>
     partners.find((p) => p.id === id)?.name || id;
@@ -247,7 +261,33 @@ export function AgreementsView({
         </div>
       </div>
 
-      {/* Bộ lọc trạng thái */}
+      {/* Bộ lọc trạng thái, tìm kiếm & đơn vị */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setPage(1);
+          }}
+          placeholder="Tìm mã, tiêu đề thỏa thuận hoặc tên đối tác..."
+          className="flex-1 rounded-xl border border-[#DCE6F2] bg-white px-3.5 py-2 text-xs text-[#0E243E]"
+        />
+        <select
+          value={unitFilter}
+          onChange={(e) => {
+            setUnitFilter(e.target.value);
+            setPage(1);
+          }}
+          aria-label="Lọc theo đơn vị"
+          className="rounded-xl border border-[#DCE6F2] bg-white px-3 py-2 text-xs text-[#0E243E]"
+        >
+          <option value="ALL">Tất cả đơn vị</option>
+          {units.map((u) => (
+            <option key={u.id} value={u.id}>{u.shortName}</option>
+          ))}
+        </select>
+      </div>
       <div className="flex flex-wrap gap-2">
         {[
           { key: "ALL", label: "Tất cả" },
@@ -259,7 +299,10 @@ export function AgreementsView({
           <button
             key={item.key}
             type="button"
-            onClick={() => setStatusFilter(item.key as "ALL" | AgreementStatus)}
+            onClick={() => {
+              setStatusFilter(item.key as "ALL" | AgreementStatus);
+              setPage(1);
+            }}
             className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
               statusFilter === item.key
                 ? "border-[#1B5AA6] bg-[#1B5AA6] text-white"
@@ -274,7 +317,7 @@ export function AgreementsView({
       {/* Bố cục 2 cột: Danh sách & Chi tiết */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="space-y-2.5 lg:col-span-5">
-          {filtered.map((ag) => {
+          {pagedAgreements.items.map((ag) => {
             const active = selected?.id === ag.id;
             return (
               <button
@@ -303,14 +346,23 @@ export function AgreementsView({
               </button>
             );
           })}
-          {filtered.length === 0 ? (
+          {pagedAgreements.total > 0 ? (
+            <div className="overflow-hidden rounded-2xl border border-[#DCE6F2] bg-white">
+              <PaginationBar
+                page={pagedAgreements.page}
+                totalPages={pagedAgreements.totalPages}
+                total={pagedAgreements.total}
+                onPageChange={setPage}
+              />
+            </div>
+          ) : (
             <EmptyState
               title="Chưa có thỏa thuận"
-              description="Không tìm thấy thỏa thuận nào ở trạng thái bạn vừa lọc."
+              description="Không tìm thấy thỏa thuận nào theo điều kiện lọc."
               actionLabel="Tạo đề xuất mới"
               onAction={() => setShowCreate(true)}
             />
-          ) : null}
+          )}
         </div>
 
         <div className="lg:col-span-7">
