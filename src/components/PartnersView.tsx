@@ -3,18 +3,29 @@
 import { useState } from "react";
 import { Building2, Globe2, Plus, Search, X } from "lucide-react";
 import {
+  Activity,
+  Agreement,
+  EvaluationPeriod,
   PARTNER_TYPE_LABELS,
   Partner,
   PartnerScope,
+  PartnerScoreResult,
   PartnerType,
+  PeriodSnapshot,
   Unit,
   User,
 } from "@/lib/types";
 import { AccessBadge } from "./StatusBadges";
 import { EmptyState } from "./StateFeedback";
+import { PartnerDetailView } from "./PartnerDetailView";
 
 interface PartnersViewProps {
   partners: Partner[];
+  agreements: Agreement[];
+  activities: Activity[];
+  periods: EvaluationPeriod[];
+  partnerScores: PartnerScoreResult[];
+  periodSnapshots: PeriodSnapshot[];
   units: Unit[];
   currentUser: User;
   onRefresh: () => Promise<void>;
@@ -23,11 +34,17 @@ interface PartnersViewProps {
 
 export function PartnersView({
   partners,
+  agreements,
+  activities,
+  periods,
+  partnerScores,
+  periodSnapshots,
   units,
   currentUser,
   onRefresh,
   onToast,
 }: PartnersViewProps) {
+  const [selectedPartnerId, setSelectedPartnerId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [scopeFilter, setScopeFilter] = useState<"ALL" | PartnerScope>("ALL");
   const [typeFilter, setTypeFilter] = useState<"ALL" | PartnerType>("ALL");
@@ -92,6 +109,25 @@ export function PartnersView({
     } finally {
       setSubmitting(false);
     }
+  }
+
+  const selectedPartner = selectedPartnerId
+    ? partners.find((p) => p.id === selectedPartnerId) || null
+    : null;
+
+  if (selectedPartner) {
+    return (
+      <PartnerDetailView
+        partner={selectedPartner}
+        units={units}
+        agreements={agreements}
+        activities={activities}
+        periods={periods}
+        currentScores={partnerScores}
+        periodSnapshots={periodSnapshots}
+        onBack={() => setSelectedPartnerId(null)}
+      />
+    );
   }
 
   return (
@@ -190,9 +226,17 @@ export function PartnersView({
                 <span className="font-medium text-[#1B5AA6]">
                   {getUnitName(p.unitId)}
                 </span>
-                <span className="truncate">{p.contactName}</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPartnerId(p.id)}
+                  className="font-semibold text-[#16529A] hover:underline"
+                >
+                  Chi tiết
+                </button>
               </div>
-              <p className="mt-0.5 truncate text-[#748BA6]">{p.contactEmail}</p>
+              <p className="mt-0.5 truncate text-[#748BA6]">
+                {p.contactName} · {p.contactEmail}
+              </p>
             </div>
           </article>
         ))}

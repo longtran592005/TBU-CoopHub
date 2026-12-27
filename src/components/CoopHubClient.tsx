@@ -59,6 +59,7 @@ interface ApiState {
   evidences: Evidence[];
   periods: EvaluationPeriod[];
   partnerScores: PartnerScoreResult[];
+  periodSnapshots: import("@/lib/types").PeriodSnapshot[];
   pendingReminders: PendingReminder[];
   reminderLogs: ReminderLog[];
   auditLogs: AuditLog[];
@@ -362,6 +363,11 @@ export function CoopHubClient() {
           {activeTab === "partners" ? (
             <PartnersView
               partners={data.partners}
+              agreements={data.agreements}
+              activities={data.activities}
+              periods={data.periods}
+              partnerScores={data.partnerScores}
+              periodSnapshots={data.periodSnapshots || []}
               units={data.units}
               currentUser={data.currentUser}
               onRefresh={fetchState}
