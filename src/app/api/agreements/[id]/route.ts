@@ -59,6 +59,16 @@ export async function PATCH(
       if (!check.allowed) {
         return NextResponse.json({ error: check.reason }, { status: 403 });
       }
+      const needsReason =
+        parsed.data.targetStatus === "TU_CHOI" ||
+        (ag.status === "DE_XUAT" && parsed.data.targetStatus === "NHAP") ||
+        (ag.status === "THAM_DINH" && parsed.data.targetStatus === "DE_XUAT");
+      if (needsReason && (!parsed.data.note || parsed.data.note.trim().length < 3)) {
+        return NextResponse.json(
+          { error: "Bắt buộc nhập lý do khi trả lại hoặc từ chối thỏa thuận." },
+          { status: 400 }
+        );
+      }
       marksSigned = Boolean(check.rule?.marksSigned);
     }
 

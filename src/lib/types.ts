@@ -72,6 +72,8 @@ export interface Partner {
   contactEmail: string;
   website?: string;
   notes?: string;
+  cancelled?: boolean;
+  cancelReason?: string;
   isDemo: boolean;
   createdAt: string;
 }
@@ -99,6 +101,7 @@ export interface Agreement {
   isSigned: boolean;
   version: number;
   summary: string;
+  lastReason?: string;
   createdBy: string;
   updatedAt: string;
   rowVersion: number;
@@ -126,6 +129,8 @@ export interface Commitment {
   title: string;
   targetValue: number;
   unitLabel: string;
+  cancelled?: boolean;
+  cancelReason?: string;
   updatedAt: string;
   rowVersion: number;
   isDemo: boolean;
@@ -143,6 +148,8 @@ export interface Activity {
   title: string;
   activityDate: string; // YYYY-MM-DD — quyết định minh chứng thuộc kỳ nào
   quarter: 1 | 2 | 3 | 4;
+  cancelled?: boolean;
+  cancelReason?: string;
   createdByUserId: string;
   createdAt: string;
   isDemo: boolean;
