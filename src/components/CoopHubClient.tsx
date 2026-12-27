@@ -6,11 +6,13 @@ import {
   Bell,
   Building2,
   FileSignature,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   ScrollText,
   Sparkles,
+  Users,
   X,
 } from "lucide-react";
 import {
@@ -36,6 +38,7 @@ import { AuditAndGuideView } from "./AuditAndGuideView";
 import { FloatingAiChat } from "./FloatingAiChat";
 import { LoginView } from "./LoginView";
 import { DashboardSkeleton, ErrorBanner } from "./StateFeedback";
+import { AdminUsersView } from "./AdminUsersView";
 
 type TabKey =
   | "dashboard"
@@ -43,6 +46,7 @@ type TabKey =
   | "agreements"
   | "scoring"
   | "ai"
+  | "admin"
   | "audit";
 
 interface ApiState {
@@ -74,6 +78,7 @@ const NAV_ITEMS: Array<{
   { key: "agreements", label: "Thỏa thuận & Quy trình", group: "Hợp tác", icon: FileSignature },
   { key: "scoring", label: "Cam kết & Chấm điểm", group: "Đánh giá", icon: Award },
   { key: "ai", label: "Trợ lý AI", group: "Hệ thống", icon: Sparkles },
+  { key: "admin", label: "Quản trị tài khoản", group: "Hệ thống", icon: Users },
   { key: "audit", label: "Nhật ký & Hướng dẫn", group: "Hệ thống", icon: ScrollText },
 ];
 
@@ -84,6 +89,10 @@ export function CoopHubClient() {
   const [serverError, setServerError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>("dashboard");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
+  const [curPwd, setCurPwd] = useState("");
+  const [newPwd, setNewPwd] = useState("");
+  const [pwdError, setPwdError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: "ok" | "error" } | null>(null);
 
   const showToast = useCallback((message: string, tone: "ok" | "error" = "ok") => {
@@ -123,6 +132,26 @@ export function CoopHubClient() {
     setData(null);
     setUnauthenticated(true);
     showToast("Đã đăng xuất.");
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setPwdError(null);
+    const res = await fetch("/api/auth/change-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ currentPassword: curPwd, newPassword: newPwd }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setPwdError(json.error || "Không thể đổi mật khẩu.");
+      return;
+    }
+    setCurPwd("");
+    setNewPwd("");
+    setShowChangePassword(false);
+    await fetchState();
+    showToast("Đã đổi mật khẩu thành công.");
   }
 
   if (loading) {
@@ -177,7 +206,7 @@ export function CoopHubClient() {
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Điều hướng chính">
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter((item) => item.key !== "admin" || data.currentUser.role === "ADMIN").map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.key;
           return (
@@ -295,6 +324,15 @@ export function CoopHubClient() {
             </div>
             <button
               type="button"
+              onClick={() => setShowChangePassword(true)}
+              className="rounded-xl border border-[#DCE6F2] bg-white p-2 text-[#435B78] transition hover:bg-[#F2F7FD] hover:text-[#16529A]"
+              aria-label="Đổi mật khẩu"
+              title="Đổi mật khẩu"
+            >
+              <KeyRound className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
               onClick={handleLogout}
               className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE6F2] bg-white px-2.5 py-2 text-xs font-medium text-[#435B78] transition hover:border-[#BFD4EC] hover:bg-[#F2F7FD] hover:text-[#0F2744] sm:px-3 sm:py-1.5"
               aria-label="Đăng xuất"
@@ -374,6 +412,10 @@ export function CoopHubClient() {
             />
           ) : null}
 
+          {activeTab === "admin" && data.currentUser.role === "ADMIN" ? (
+            <AdminUsersView onToast={showToast} onRefreshParent={fetchState} />
+          ) : null}
+
           {activeTab === "audit" ? (
             <AuditAndGuideView
               auditLogs={data.auditLogs}
@@ -387,6 +429,61 @@ export function CoopHubClient() {
           ) : null}
         </main>
       </div>
+
+      {/* Bắt buộc đổi mật khẩu lần đầu hoặc khi người dùng mở */}
+      {showChangePassword || data.currentUser.mustChangePassword ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F2744]/45 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Đổi mật khẩu"
+        >
+          <form onSubmit={handleChangePassword} className="w-full max-w-md space-y-3 rounded-2xl border border-[#DCE6F2] bg-white p-6 shadow-xl text-sm">
+            <h3 className="text-base font-semibold text-[#0F2744]">
+              {data.currentUser.mustChangePassword
+                ? "Bắt buộc đổi mật khẩu lần đầu"
+                : "Đổi mật khẩu tài khoản"}
+            </h3>
+            {pwdError ? (
+              <p className="rounded-lg bg-[#FDF1F0] px-3 py-2 text-xs text-[#9B2F24]">{pwdError}</p>
+            ) : null}
+            <input
+              required
+              type="password"
+              value={curPwd}
+              onChange={(e) => setCurPwd(e.target.value)}
+              placeholder="Mật khẩu hiện tại"
+              className="w-full rounded-xl border border-[#DCE6F2] px-3 py-2"
+            />
+            <input
+              required
+              type="password"
+              minLength={10}
+              value={newPwd}
+              onChange={(e) => setNewPwd(e.target.value)}
+              placeholder="Mật khẩu mới (tối thiểu 10 ký tự)"
+              className="w-full rounded-xl border border-[#DCE6F2] px-3 py-2"
+            />
+            <div className="flex justify-end gap-2 pt-1">
+              {!data.currentUser.mustChangePassword ? (
+                <button
+                  type="button"
+                  onClick={() => setShowChangePassword(false)}
+                  className="rounded-xl border border-[#DCE6F2] px-4 py-2 text-xs"
+                >
+                  Đóng
+                </button>
+              ) : null}
+              <button
+                type="submit"
+                className="rounded-xl bg-[#16529A] px-4 py-2 text-xs font-semibold text-white"
+              >
+                Lưu mật khẩu mới
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
 
       {/* Floating AI widget */}
       <FloatingAiChat roleLabel={data.currentUser.roleLabel} />

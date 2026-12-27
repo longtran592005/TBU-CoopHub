@@ -43,8 +43,8 @@ async function main() {
         continue;
       }
 
-      if (password.length < 6) {
-        throw new Error(`Mật khẩu cho ${u.id} phải có ít nhất 6 ký tự.`);
+      if (password.length < 10) {
+        throw new Error(`Mật khẩu cho ${u.id} phải có ít nhất 10 ký tự.`);
       }
 
       const hash = await hashPasswordScrypt(password);

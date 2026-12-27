@@ -56,6 +56,8 @@ export interface User {
   unitId: string;
   title: string;
   isDemo: boolean;
+  active?: boolean;
+  mustChangePassword?: boolean;
 }
 
 export interface Partner {

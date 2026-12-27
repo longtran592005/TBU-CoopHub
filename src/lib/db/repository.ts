@@ -47,6 +47,28 @@ export interface CoopHubRepository {
   findUserById(id: string): Promise<User | null>;
   findUserByEmailWithPassword(email: string): Promise<UserWithPassword | null>;
   updateUserPasswordHash(userId: string, passwordHash: string): Promise<void>;
+  createUser(user: User, passwordHash: string, log: AuditLog): Promise<User>;
+  updateUserAdmin(
+    params: {
+      id: string;
+      fullName?: string;
+      title?: string;
+      role?: Role;
+      unitId?: string;
+      active?: boolean;
+      mustChangePassword?: boolean;
+    },
+    log: AuditLog
+  ): Promise<User>;
+  resetUserPassword(
+    id: string,
+    passwordHash: string,
+    mustChangePassword: boolean,
+    log: AuditLog
+  ): Promise<void>;
+  changeOwnPassword(id: string, newPasswordHash: string, log: AuditLog): Promise<User>;
+  createUnit(unit: Unit, log: AuditLog): Promise<Unit>;
+  updateUnit(unit: Unit, log: AuditLog): Promise<Unit>;
   checkLoginRateLimit(key: string, maxAttempts: number, windowMs: number): Promise<RateLimitStatus>;
   recordFailedLogin(key: string, maxAttempts: number, windowMs: number): Promise<RateLimitStatus>;
   clearLoginRateLimit(key: string): Promise<void>;
@@ -350,13 +372,15 @@ class NeonRelationalRepository implements CoopHubRepository {
       unitId: String(row.unit_id),
       title: String(row.title || ""),
       isDemo: Boolean(row.is_demo),
+      active: row.active === undefined ? true : Boolean(row.active),
+      mustChangePassword: Boolean(row.must_change_password),
     };
   }
 
   async findUserById(id: string): Promise<User | null> {
     await this.ensureMigratedAndSeeded();
     const res = await getPool().query(
-      "SELECT id, email, full_name, role, unit_id, title, is_demo FROM users WHERE id = $1 AND active = TRUE LIMIT 1",
+      "SELECT id, email, full_name, role, unit_id, title, is_demo, active, must_change_password FROM users WHERE id = $1 AND active = TRUE LIMIT 1",
       [id]
     );
     return res.rows.length ? this.mapUserRow(res.rows[0]) : null;
@@ -366,11 +390,14 @@ class NeonRelationalRepository implements CoopHubRepository {
     await this.ensureMigratedAndSeeded();
     const normalized = email.trim().toLowerCase();
     const res = await getPool().query(
-      "SELECT id, email, full_name, password_hash, role, unit_id, title, is_demo FROM users WHERE LOWER(email) = $1 AND active = TRUE LIMIT 1",
+      "SELECT id, email, full_name, password_hash, role, unit_id, title, is_demo, active, must_change_password FROM users WHERE LOWER(email) = $1 LIMIT 1",
       [normalized]
     );
     if (res.rows.length === 0) return null;
     const row = res.rows[0];
+    if (row.active === false) {
+      return null;
+    }
     const userId = String(row.id);
     let passwordHash = String(row.password_hash || "");
     if (Boolean(row.is_demo) && (!passwordHash || passwordHash === "LOCKED_NO_ENV_PASSWORD")) {
@@ -387,6 +414,130 @@ class NeonRelationalRepository implements CoopHubRepository {
     await this.ensureMigratedAndSeeded();
     await withTransaction(async (client) => {
       await client.query("UPDATE users SET password_hash = $1 WHERE id = $2", [passwordHash, userId]);
+    });
+  }
+
+  async createUser(user: User, passwordHash: string, log: AuditLog): Promise<User> {
+    await this.ensureMigratedAndSeeded();
+    return withTransaction(async (client) => {
+      const dup = await client.query("SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1", [user.email]);
+      if (dup.rows.length > 0) {
+        throw new ConflictError("Email này đã tồn tại trong hệ thống.");
+      }
+      await client.query(
+        `INSERT INTO users (id, email, full_name, password_hash, role, unit_id, title, is_demo, active, must_change_password)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [
+          user.id,
+          user.email.trim().toLowerCase(),
+          user.fullName,
+          passwordHash,
+          user.role,
+          user.unitId,
+          user.title,
+          user.isDemo,
+          user.active !== false,
+          Boolean(user.mustChangePassword),
+        ]
+      );
+      await insertAuditLogTx(client, log);
+      return user;
+    });
+  }
+
+  async updateUserAdmin(
+    params: {
+      id: string;
+      fullName?: string;
+      title?: string;
+      role?: Role;
+      unitId?: string;
+      active?: boolean;
+      mustChangePassword?: boolean;
+    },
+    log: AuditLog
+  ): Promise<User> {
+    await this.ensureMigratedAndSeeded();
+    return withTransaction(async (client) => {
+      const cur = await client.query("SELECT * FROM users WHERE id = $1 FOR UPDATE", [params.id]);
+      if (cur.rows.length === 0) throw new ValidationError("Không tìm thấy người dùng.");
+      const r = cur.rows[0];
+      const next = await client.query(
+        `UPDATE users
+         SET full_name=$1, title=$2, role=$3, unit_id=$4, active=$5, must_change_password=$6
+         WHERE id=$7
+         RETURNING id, email, full_name, role, unit_id, title, is_demo, active, must_change_password`,
+        [
+          params.fullName ?? r.full_name,
+          params.title ?? r.title,
+          params.role ?? r.role,
+          params.unitId ?? r.unit_id,
+          params.active !== undefined ? params.active : r.active,
+          params.mustChangePassword !== undefined ? params.mustChangePassword : r.must_change_password,
+          params.id,
+        ]
+      );
+      await insertAuditLogTx(client, log);
+      return this.mapUserRow(next.rows[0]);
+    });
+  }
+
+  async resetUserPassword(
+    id: string,
+    passwordHash: string,
+    mustChangePassword: boolean,
+    log: AuditLog
+  ): Promise<void> {
+    await this.ensureMigratedAndSeeded();
+    await withTransaction(async (client) => {
+      const res = await client.query(
+        `UPDATE users SET password_hash=$1, must_change_password=$2, active=TRUE WHERE id=$3`,
+        [passwordHash, mustChangePassword, id]
+      );
+      if (res.rowCount === 0) throw new ValidationError("Không tìm thấy người dùng.");
+      await insertAuditLogTx(client, log);
+    });
+  }
+
+  async changeOwnPassword(id: string, newPasswordHash: string, log: AuditLog): Promise<User> {
+    await this.ensureMigratedAndSeeded();
+    return withTransaction(async (client) => {
+      const res = await client.query(
+        `UPDATE users
+         SET password_hash=$1, must_change_password=FALSE
+         WHERE id=$2 AND active=TRUE
+         RETURNING id, email, full_name, role, unit_id, title, is_demo, active, must_change_password`,
+        [newPasswordHash, id]
+      );
+      if (res.rows.length === 0) throw new ValidationError("Không tìm thấy tài khoản.");
+      await insertAuditLogTx(client, log);
+      return this.mapUserRow(res.rows[0]);
+    });
+  }
+
+  async createUnit(unit: Unit, log: AuditLog): Promise<Unit> {
+    await this.ensureMigratedAndSeeded();
+    return withTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO units (id, code, name, short_name, description, majors)
+         VALUES ($1,$2,$3,$4,$5,$6::jsonb)`,
+        [unit.id, unit.code, unit.name, unit.shortName, unit.description, JSON.stringify(unit.majors || [])]
+      );
+      await insertAuditLogTx(client, log);
+      return unit;
+    });
+  }
+
+  async updateUnit(unit: Unit, log: AuditLog): Promise<Unit> {
+    await this.ensureMigratedAndSeeded();
+    return withTransaction(async (client) => {
+      const res = await client.query(
+        `UPDATE units SET code=$1, name=$2, short_name=$3, description=$4, majors=$5::jsonb WHERE id=$6`,
+        [unit.code, unit.name, unit.shortName, unit.description, JSON.stringify(unit.majors || []), unit.id]
+      );
+      if (res.rowCount === 0) throw new ValidationError("Không tìm thấy đơn vị.");
+      await insertAuditLogTx(client, log);
+      return unit;
     });
   }
 
@@ -477,7 +628,7 @@ class NeonRelationalRepository implements CoopHubRepository {
       metaRes,
     ] = await Promise.all([
       pool.query("SELECT * FROM units ORDER BY id"),
-      pool.query("SELECT id, email, full_name, role, unit_id, title, is_demo FROM users ORDER BY id"),
+      pool.query("SELECT id, email, full_name, role, unit_id, title, is_demo, active, must_change_password FROM users ORDER BY id"),
       pool.query("SELECT * FROM partners ORDER BY created_at DESC"),
       pool.query("SELECT * FROM agreements ORDER BY updated_at DESC"),
       pool.query("SELECT * FROM agreement_versions ORDER BY version DESC"),
@@ -1184,19 +1335,104 @@ export class MemoryRelationalRepository implements CoopHubRepository {
   }
 
   async findUserById(id: string): Promise<User | null> {
-    return this.store.users.find((u) => u.id === id) || null;
+    const user = this.store.users.find((u) => u.id === id);
+    if (!user || user.active === false) return null;
+    return user;
   }
 
   async findUserByEmailWithPassword(email: string): Promise<UserWithPassword | null> {
     const normalized = email.trim().toLowerCase();
     const user = this.store.users.find((u) => u.email.toLowerCase() === normalized);
-    if (!user) return null;
+    if (!user || user.active === false) return null;
     const passwordHash = await this.ensurePasswordHash(user.id);
     return { ...user, passwordHash };
   }
 
   async updateUserPasswordHash(userId: string, passwordHash: string): Promise<void> {
     this.passwordHashes.set(userId, passwordHash);
+  }
+
+  async createUser(user: User, passwordHash: string, log: AuditLog): Promise<User> {
+    if (this.store.users.some((u) => u.email.toLowerCase() === user.email.trim().toLowerCase())) {
+      throw new ConflictError("Email này đã tồn tại trong hệ thống.");
+    }
+    const created: User = {
+      ...user,
+      email: user.email.trim().toLowerCase(),
+      active: user.active !== false,
+      mustChangePassword: Boolean(user.mustChangePassword),
+    };
+    this.store.users.unshift(created);
+    this.passwordHashes.set(created.id, passwordHash);
+    this.store.auditLogs.unshift(log);
+    return structuredClone(created);
+  }
+
+  async updateUserAdmin(
+    params: {
+      id: string;
+      fullName?: string;
+      title?: string;
+      role?: Role;
+      unitId?: string;
+      active?: boolean;
+      mustChangePassword?: boolean;
+    },
+    log: AuditLog
+  ): Promise<User> {
+    const user = this.store.users.find((u) => u.id === params.id);
+    if (!user) throw new ValidationError("Không tìm thấy người dùng.");
+    if (params.fullName !== undefined) user.fullName = params.fullName;
+    if (params.title !== undefined) user.title = params.title;
+    if (params.role !== undefined) {
+      user.role = params.role;
+      user.roleLabel = ROLE_LABELS[params.role];
+    }
+    if (params.unitId !== undefined) user.unitId = params.unitId;
+    if (params.active !== undefined) user.active = params.active;
+    if (params.mustChangePassword !== undefined) user.mustChangePassword = params.mustChangePassword;
+    this.store.auditLogs.unshift(log);
+    return structuredClone(user);
+  }
+
+  async resetUserPassword(
+    id: string,
+    passwordHash: string,
+    mustChangePassword: boolean,
+    log: AuditLog
+  ): Promise<void> {
+    const user = this.store.users.find((u) => u.id === id);
+    if (!user) throw new ValidationError("Không tìm thấy người dùng.");
+    this.passwordHashes.set(id, passwordHash);
+    user.active = true;
+    user.mustChangePassword = mustChangePassword;
+    this.store.auditLogs.unshift(log);
+  }
+
+  async changeOwnPassword(id: string, newPasswordHash: string, log: AuditLog): Promise<User> {
+    const user = this.store.users.find((u) => u.id === id);
+    if (!user || user.active === false) throw new ValidationError("Không tìm thấy tài khoản.");
+    this.passwordHashes.set(id, newPasswordHash);
+    user.mustChangePassword = false;
+    this.store.auditLogs.unshift(log);
+    return structuredClone(user);
+  }
+
+  async createUnit(unit: Unit, log: AuditLog): Promise<Unit> {
+    if (this.store.units.some((u) => u.code.toLowerCase() === unit.code.toLowerCase())) {
+      throw new ConflictError("Mã đơn vị đã tồn tại.");
+    }
+    this.store.units.push(unit);
+    this.store.auditLogs.unshift(log);
+    return structuredClone(unit);
+  }
+
+  async updateUnit(unit: Unit, log: AuditLog): Promise<Unit> {
+    const idx = this.store.units.findIndex((u) => u.id === unit.id);
+    if (idx === -1) throw new ValidationError("Không tìm thấy đơn vị.");
+    this.store.units[idx] = { ...unit };
+    this.store.auditLogs.unshift(log);
+    return structuredClone(this.store.units[idx]);
   }
 
   async checkLoginRateLimit(key: string, maxAttempts: number, windowMs: number): Promise<RateLimitStatus> {

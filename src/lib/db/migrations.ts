@@ -274,4 +274,11 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: "006_users_must_change_password",
+    description: "Thêm cờ bắt buộc đổi mật khẩu ở lần đăng nhập đầu cho bảng users",
+    sql: `
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
+    `,
+  },
 ];
