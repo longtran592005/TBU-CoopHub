@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { filterVisibleRecords } from "@/lib/rbac";
-import { addAuditLog, getStore } from "@/lib/store";
+import { addAuditLog, loadStore, saveStore } from "@/lib/store";
 
 const createPartnerSchema = z.object({
   name: z.string().min(2, "Tên đối tác tối thiểu 2 ký tự").max(160),
@@ -19,7 +19,7 @@ const createPartnerSchema = z.object({
 
 export async function GET() {
   const user = await getCurrentUser();
-  const store = getStore();
+  const store = await loadStore();
   return NextResponse.json({
     partners: filterVisibleRecords(user, store.partners),
   });
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const store = getStore();
+  const store = await loadStore();
   const targetUnitId =
     user.role === "DON_VI" ? user.unitId : parsed.data.unitId || user.unitId;
 
@@ -69,7 +69,8 @@ export async function POST(req: Request) {
     entityType: "PARTNER",
     entityId: newPartner.id,
     summary: `Thêm đối tác mới: ${newPartner.name} (${newPartner.accessLevel}).`,
-  });
+  }, store);
+  await saveStore(store);
 
   return NextResponse.json({ partner: newPartner }, { status: 201 });
 }

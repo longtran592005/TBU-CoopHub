@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { canViewRecord } from "@/lib/rbac";
-import { addAuditLog, getStore } from "@/lib/store";
+import { addAuditLog, loadStore, saveStore } from "@/lib/store";
 
 const createCommitmentSchema = z.object({
   agreementId: z.string().min(1),
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const store = getStore();
+  const store = await loadStore();
   const ag = store.agreements.find((a) => a.id === parsed.data.agreementId);
   if (!ag) {
     return NextResponse.json({ error: "Không tìm thấy thỏa thuận." }, { status: 404 });
@@ -63,7 +63,8 @@ export async function POST(req: Request) {
     entityType: "COMMITMENT",
     entityId: item.id,
     summary: `Thêm mục ${item.stage}: ${item.title} (${ag.code}).`,
-  });
+  }, store);
+  await saveStore(store);
 
   return NextResponse.json({ commitment: item }, { status: 201 });
 }
@@ -76,7 +77,7 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "Dữ liệu cập nhật chưa hợp lệ." }, { status: 400 });
   }
 
-  const store = getStore();
+  const store = await loadStore();
   const cm = store.commitments.find((c) => c.id === parsed.data.id);
   if (!cm) {
     return NextResponse.json({ error: "Không tìm thấy cam kết." }, { status: 404 });
@@ -105,7 +106,8 @@ export async function PATCH(req: Request) {
     entityType: "COMMITMENT",
     entityId: cm.id,
     summary: `Cập nhật cam kết "${cm.title}" (xác nhận: ${cm.verified ? "Đã xác nhận" : "Chưa"}).`,
-  });
+  }, store);
+  await saveStore(store);
 
   return NextResponse.json({ commitment: cm });
 }

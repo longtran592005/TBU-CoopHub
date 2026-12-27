@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { canViewRecord } from "@/lib/rbac";
-import { addAuditLog, getStore } from "@/lib/store";
+import { addAuditLog, loadStore, saveStore } from "@/lib/store";
 import { canDeleteAgreement, canTransitionAgreement } from "@/lib/workflow";
 
 const patchSchema = z.object({
@@ -19,7 +19,7 @@ export async function PATCH(
 ) {
   const { id } = await context.params;
   const user = await getCurrentUser();
-  const store = getStore();
+  const store = await loadStore();
   const ag = store.agreements.find((a) => a.id === id);
 
   if (!ag) {
@@ -58,7 +58,7 @@ export async function PATCH(
       entityType: "AGREEMENT",
       entityId: ag.id,
       summary: `Tải lên phiên bản v${nextVersion} cho thỏa thuận ${ag.code} (${parsed.data.newFileName}).`,
-    });
+    }, store);
   }
 
   // Chuyển trạng thái theo state machine
@@ -82,9 +82,10 @@ export async function PATCH(
       summary: `Chuyển trạng thái ${ag.code}: ${prev} → ${ag.status}${
         parsed.data.note ? ` (${parsed.data.note})` : ""
       }.`,
-    });
+    }, store);
   }
 
+  await saveStore(store);
   return NextResponse.json({ agreement: ag });
 }
 
@@ -94,7 +95,7 @@ export async function DELETE(
 ) {
   const { id } = await context.params;
   const user = await getCurrentUser();
-  const store = getStore();
+  const store = await loadStore();
   const idx = store.agreements.findIndex((a) => a.id === id);
 
   if (idx === -1) {
@@ -117,7 +118,8 @@ export async function DELETE(
     entityType: "AGREEMENT",
     entityId: ag.id,
     summary: `Xóa bản nháp thỏa thuận chưa ký: ${ag.code}.`,
-  });
+  }, store);
+  await saveStore(store);
 
   return NextResponse.json({ deleted: true, id: ag.id });
 }

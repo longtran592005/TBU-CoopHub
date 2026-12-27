@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { canConfigureWeights } from "@/lib/rbac";
 import { calculatePartnerScore, validateWeights } from "@/lib/scoring";
-import { addAuditLog, getStore } from "@/lib/store";
+import { addAuditLog, loadStore, saveStore } from "@/lib/store";
 
 const weightsSchema = z.object({
   periodId: z.string().min(1),
@@ -35,7 +35,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: check.error }, { status: 400 });
   }
 
-  const store = getStore();
+  const store = await loadStore();
   const period = store.periods.find((p) => p.id === parsed.data.periodId);
   if (!period) {
     return NextResponse.json({ error: "Không tìm thấy kỳ đánh giá." }, { status: 404 });
@@ -64,7 +64,8 @@ export async function POST(req: Request) {
     entityType: "SCORING",
     entityId: period.id,
     summary: `Cập nhật trọng số kỳ "${period.name}": TH ${period.weights.execution} / ĐR ${period.weights.output} / TĐ ${period.weights.impact} / LT ${period.weights.continuity}.`,
-  });
+  }, store);
+  await saveStore(store);
 
   return NextResponse.json({
     period,

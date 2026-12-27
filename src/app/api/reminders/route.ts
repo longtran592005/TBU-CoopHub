@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { filterVisibleRecords } from "@/lib/rbac";
 import { computePendingReminders, createReminderLogs } from "@/lib/reminders";
-import { addAuditLog, getStore } from "@/lib/store";
+import { addAuditLog, loadStore, saveStore } from "@/lib/store";
 
 export async function POST() {
   const user = await getCurrentUser();
@@ -13,7 +13,7 @@ export async function POST() {
     );
   }
 
-  const store = getStore();
+  const store = await loadStore();
   const visible = filterVisibleRecords(user, store.agreements);
   const pending = computePendingReminders(visible, store.reminders);
   const created = createReminderLogs(pending, store.reminders);
@@ -26,7 +26,8 @@ export async function POST() {
       entityType: "REMINDER",
       entityId: "batch",
       summary: `Đã gửi ${created.length} nhắc hạn 90/60/30 ngày (đảm bảo không gửi trùng).`,
-    });
+    }, store);
+    await saveStore(store);
   }
 
   return NextResponse.json({

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { SESSION_COOKIE_NAME, signUserId } from "@/lib/auth";
-import { getStore } from "@/lib/store";
+import { loadStore } from "@/lib/store";
 
 const bodySchema = z.object({
   userId: z.string().min(1),
@@ -14,7 +14,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Thiếu mã tài khoản DEMO." }, { status: 400 });
   }
 
-  const store = getStore();
+  const store = await loadStore();
   const target = store.users.find((u) => u.id === parsed.data.userId);
   if (!target) {
     return NextResponse.json({ error: "Không tìm thấy tài khoản DEMO." }, { status: 404 });

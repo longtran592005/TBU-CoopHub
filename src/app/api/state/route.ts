@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { filterVisibleRecords } from "@/lib/rbac";
 import { computePendingReminders } from "@/lib/reminders";
-import { getStore } from "@/lib/store";
+import { getStorageMode, loadStore } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   const user = await getCurrentUser();
-  const store = getStore();
+  const store = await loadStore();
 
   const visiblePartners = filterVisibleRecords(user, store.partners);
   const visibleAgreements = filterVisibleRecords(user, store.agreements);
@@ -49,5 +49,6 @@ export async function GET() {
     auditLogs: visibleAuditLogs,
     lastResetAt: store.lastResetAt,
     aiProvider: process.env.AI_PROVIDER === "gemini" ? "gemini" : "mock",
+    storageMode: getStorageMode(),
   });
 }

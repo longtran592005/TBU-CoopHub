@@ -54,6 +54,7 @@ interface ApiState {
   auditLogs: AuditLog[];
   lastResetAt: string;
   aiProvider: string;
+  storageMode?: "neon-postgres" | "memory-demo";
 }
 
 const NAV_ITEMS: Array<{
@@ -177,9 +178,23 @@ export function CoopHubClient() {
 
       <div className="border-t border-[#E7EEF7] p-4">
         <div className="rounded-xl bg-[#F2F7FD] p-3">
-          <p className="text-xs font-semibold text-[#1B5AA6]">Chế độ dữ liệu DEMO</p>
+          <p className="flex items-center gap-1.5 text-xs font-semibold text-[#1B5AA6]">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                data?.storageMode === "neon-postgres"
+                  ? "bg-[#157A5E]"
+                  : "bg-[#D48824]"
+              }`}
+              aria-hidden="true"
+            />
+            {data?.storageMode === "neon-postgres"
+              ? "Neon Postgres • sin1"
+              : "Chế độ bộ nhớ DEMO"}
+          </p>
           <p className="mt-1 text-[11px] leading-relaxed text-[#4E6885]">
-            Đang hiển thị dữ liệu giả lập phục vụ kiểm thử phân quyền & đánh giá hợp tác.
+            {data?.storageMode === "neon-postgres"
+              ? "Dữ liệu DEMO được lưu bền vững trên cơ sở dữ liệu Neon Postgres."
+              : "Đang hiển thị dữ liệu giả lập phục vụ kiểm thử phân quyền & đánh giá hợp tác."}
           </p>
         </div>
       </div>
@@ -325,8 +340,10 @@ export function CoopHubClient() {
           {activeTab === "audit" ? (
             <AuditAndGuideView
               auditLogs={data.auditLogs}
+              units={data.units}
               currentUser={data.currentUser}
               lastResetAt={data.lastResetAt}
+              storageMode={data.storageMode}
               onRefresh={fetchState}
               onToast={showToast}
             />

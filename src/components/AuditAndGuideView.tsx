@@ -2,20 +2,24 @@
 
 import { useState } from "react";
 import { RotateCcw, ScrollText, ClipboardList } from "lucide-react";
-import { AuditLog, User } from "@/lib/types";
+import { AuditLog, Unit, User } from "@/lib/types";
 
 interface AuditAndGuideViewProps {
   auditLogs: AuditLog[];
+  units: Unit[];
   currentUser: User;
   lastResetAt: string;
+  storageMode?: "neon-postgres" | "memory-demo";
   onRefresh: () => Promise<void>;
   onToast: (message: string, tone?: "ok" | "error") => void;
 }
 
 export function AuditAndGuideView({
   auditLogs,
+  units,
   currentUser,
   lastResetAt,
+  storageMode,
   onRefresh,
   onToast,
 }: AuditAndGuideViewProps) {
@@ -48,7 +52,10 @@ export function AuditAndGuideView({
               Kịch bản demo 5 phút & Khôi phục dữ liệu DEMO
             </h2>
             <p className="mt-0.5 text-xs text-[#5A7290]">
-              Lần khôi phục gần nhất: <span className="tabular-nums">{new Date(lastResetAt).toLocaleString("vi-VN")}</span>
+              Lần khôi phục gần nhất: <span className="tabular-nums">{new Date(lastResetAt).toLocaleString("vi-VN")}</span> • Lưu trữ:{" "}
+              <span className="font-medium text-[#1B5AA6]">
+                {storageMode === "neon-postgres" ? "Neon Postgres (sin1)" : "Bộ nhớ DEMO"}
+              </span>
             </p>
           </div>
           {currentUser.role === "ADMIN" ? (
@@ -84,6 +91,46 @@ export function AuditAndGuideView({
             </li>
           ))}
         </ol>
+      </section>
+
+      {/* Cơ cấu đào tạo chính thức của Trường Đại học Thái Bình */}
+      <section className="rounded-2xl border border-[#DCE6F2] bg-white p-5">
+        <h3 className="text-base font-semibold text-[#0F2744]">
+          Cơ cấu 3 Khoa & 10 Ngành đào tạo (Khóa K12–K15)
+        </h3>
+        <p className="mt-0.5 text-xs text-[#5A7290]">
+          Định danh lớp chuẩn dạng <code className="rounded bg-[#F2F7FD] px-1.5 py-0.5 text-[#1B5AA6]">DH12-CNTT</code>,{" "}
+          <code className="rounded bg-[#F2F7FD] px-1.5 py-0.5 text-[#1B5AA6]">DH13-CK</code>,{" "}
+          <code className="rounded bg-[#F2F7FD] px-1.5 py-0.5 text-[#1B5AA6]">DH15-LUAT</code> (MSSV khóa K12 đầu 23 → K15 đầu 26). Tên cán bộ trong dữ liệu mẫu được ẩn danh với nhãn <code className="rounded bg-[#F2F7FD] px-1.5 py-0.5">DEMO</code> theo quy tắc bảo mật repo.
+        </p>
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+          {units
+            .filter((u) => u.id !== "unit-htpt")
+            .map((u) => (
+              <div
+                key={u.id}
+                className="rounded-xl border border-[#E5EEF8] bg-[#F8FBFF] p-4"
+              >
+                <p className="text-xs font-semibold text-[#1B5AA6]">{u.code}</p>
+                <p className="mt-0.5 text-sm font-semibold text-[#0F2744]">{u.name}</p>
+                {u.majors && u.majors.length > 0 ? (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {u.majors.map((m) => (
+                      <span
+                        key={m.code}
+                        title={m.name}
+                        className="rounded-full border border-[#D4E3F4] bg-white px-2 py-0.5 text-[11px] font-medium text-[#334F70]"
+                      >
+                        {m.code} — {m.name}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-xs text-[#647C99]">{u.description}</p>
+                )}
+              </div>
+            ))}
+        </div>
       </section>
 
       {/* Bảng so sánh trước/sau (để trống số liệu chưa đo) */}

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { filterVisibleRecords } from "@/lib/rbac";
-import { addAuditLog, getStore } from "@/lib/store";
+import { addAuditLog, loadStore, saveStore } from "@/lib/store";
 
 const createAgreementSchema = z.object({
   code: z.string().min(3).max(40),
@@ -16,7 +16,7 @@ const createAgreementSchema = z.object({
 
 export async function GET() {
   const user = await getCurrentUser();
-  const store = getStore();
+  const store = await loadStore();
   return NextResponse.json({
     agreements: filterVisibleRecords(user, store.agreements),
   });
@@ -33,7 +33,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const store = getStore();
+  const store = await loadStore();
   const partner = store.partners.find((p) => p.id === parsed.data.partnerId);
   if (!partner) {
     return NextResponse.json({ error: "Không tìm thấy đối tác." }, { status: 404 });
@@ -78,7 +78,8 @@ export async function POST(req: Request) {
     entityType: "AGREEMENT",
     entityId: agreement.id,
     summary: `Tạo bản nháp thỏa thuận ${agreement.code}: ${agreement.title}.`,
-  });
+  }, store);
+  await saveStore(store);
 
   return NextResponse.json({ agreement }, { status: 201 });
 }

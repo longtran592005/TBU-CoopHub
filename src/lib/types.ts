@@ -31,12 +31,18 @@ export type ScoreClassification =
   | "KEM_HIEU_QUA"
   | "CHUA_DU_CO_SO";
 
+export interface MajorInfo {
+  code: string;
+  name: string;
+}
+
 export interface Unit {
   id: string;
   code: string;
   name: string;
   shortName: string;
   description: string;
+  majors?: MajorInfo[];
 }
 
 export interface User {

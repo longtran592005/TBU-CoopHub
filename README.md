@@ -2,6 +2,9 @@
 
 Hệ thống quản lý và đánh giá hiệu quả hợp tác trong và ngoài nước của **Trường Đại học Thái Bình**, đo chuỗi cốt lõi: **Cam kết → Hoạt động → Kết quả → Tác động**.
 
+- **Bản triển khai trực tuyến:** [https://tbu-coophub.vercel.app/](https://tbu-coophub.vercel.app/)
+- **Cơ sở dữ liệu:** Hỗ trợ lưu trữ bền vững tự động qua **Neon Postgres (`sin1`)** khi có biến môi trường `DATABASE_URL` hoặc `POSTGRES_URL` (tự tạo bảng `coophub_state` khi chạy lần đầu); tự động chuyển về bộ nhớ `DEMO` khi chạy cục bộ không cấu hình DB.
+
 Thiết kế ưu tiên **tông màu xanh dương dịu mắt và trắng**, font tiếng Việt `Be Vietnam Pro`, tối ưu cho cả máy tính và điện thoại, và **tương thích trực tiếp với Vercel** (zero-config deployment).
 
 ## Kiến trúc công nghệ

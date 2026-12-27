@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { canResetDemo } from "@/lib/rbac";
-import { resetStore } from "@/lib/store";
+import { resetStoreAsync } from "@/lib/store";
 
 export async function POST() {
   const user = await getCurrentUser();
@@ -12,7 +12,7 @@ export async function POST() {
     );
   }
 
-  const fresh = resetStore(user);
+  const fresh = await resetStoreAsync(user);
   return NextResponse.json({
     ok: true,
     lastResetAt: fresh.lastResetAt,

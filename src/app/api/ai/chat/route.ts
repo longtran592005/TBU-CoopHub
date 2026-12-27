@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { answerCoopQuestion } from "@/lib/ai";
 import { getCurrentUser } from "@/lib/auth";
-import { getStore } from "@/lib/store";
+import { loadStore } from "@/lib/store";
 
 const schema = z.object({
   question: z.string().min(2, "Vui lòng nhập câu hỏi.").max(500),
@@ -10,7 +10,7 @@ const schema = z.object({
 
 export async function POST(req: Request) {
   const user = await getCurrentUser();
-  const store = getStore();
+  const store = await loadStore();
   const json = await req.json().catch(() => null);
   const parsed = schema.safeParse(json);
   if (!parsed.success) {

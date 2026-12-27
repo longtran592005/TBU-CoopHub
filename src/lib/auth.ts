@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
-import { getStore } from "./store";
+import { loadStore } from "./store";
 import { User } from "./types";
 
 export const SESSION_COOKIE_NAME = "tbu_coophub_session";
@@ -29,7 +29,7 @@ export function verifySignedToken(token: string | undefined): string | null {
 }
 
 export async function getCurrentUser(): Promise<User> {
-  const store = getStore();
+  const store = await loadStore();
   const cookieStore = await cookies();
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   const userId = verifySignedToken(rawToken);
