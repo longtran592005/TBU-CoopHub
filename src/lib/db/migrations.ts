@@ -301,4 +301,14 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_funds_agreement ON scholarship_funds(agreement_id);
     `,
   },
+  {
+    version: "008_commitment_activity_cancel",
+    description: "Thêm cột cancelled và cancel_reason cho commitments và activities",
+    sql: `
+      ALTER TABLE commitments ADD COLUMN IF NOT EXISTS cancelled BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE commitments ADD COLUMN IF NOT EXISTS cancel_reason TEXT;
+      ALTER TABLE activities ADD COLUMN IF NOT EXISTS cancelled BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE activities ADD COLUMN IF NOT EXISTS cancel_reason TEXT;
+    `,
+  },
 ];

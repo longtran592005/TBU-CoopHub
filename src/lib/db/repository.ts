@@ -85,7 +85,28 @@ export interface CoopHubRepository {
   }): Promise<Agreement>;
   deleteAgreement(id: string, log: AuditLog): Promise<void>;
   createCommitment(commitment: Commitment, log: AuditLog): Promise<Commitment>;
+  updateCommitment(
+    params: {
+      id: string;
+      title?: string;
+      targetValue?: number;
+      unitLabel?: string;
+      cancelled?: boolean;
+      cancelReason?: string;
+    },
+    log: AuditLog
+  ): Promise<{ commitment: Commitment; partnerScores: PartnerScoreResult[] }>;
   createActivity(activity: Activity, log: AuditLog): Promise<Activity>;
+  updateActivity(
+    params: {
+      id: string;
+      title?: string;
+      activityDate?: string;
+      cancelled?: boolean;
+      cancelReason?: string;
+    },
+    log: AuditLog
+  ): Promise<{ activity: Activity; partnerScores: PartnerScoreResult[] }>;
   createEvidence(evidence: Evidence, log: AuditLog): Promise<Evidence>;
   createEvidenceWithFile(
     evidence: Evidence,
@@ -119,6 +140,21 @@ export interface CoopHubRepository {
   saveReminders(logs: ReminderLog[], auditLog?: AuditLog): Promise<ReminderLog[]>;
   appendAuditLog(log: AuditLog): Promise<void>;
   resetDemoData(actor: User): Promise<string>;
+  restoreFullBackup(params: {
+    data: CoopHubStore;
+    actor: User;
+    simulateFailure?: boolean;
+  }): Promise<{
+    units: number;
+    users: number;
+    partners: number;
+    agreements: number;
+    commitments: number;
+    activities: number;
+    evidences: number;
+    rubricEvaluations: number;
+    periods: number;
+  }>;
 }
 
 function getDatabaseUrl(): string | undefined {
@@ -718,6 +754,8 @@ class NeonRelationalRepository implements CoopHubRepository {
       title: String(c.title),
       targetValue: Number(c.target_value),
       unitLabel: String(c.unit_label),
+      cancelled: Boolean(c.cancelled),
+      cancelReason: c.cancel_reason ? String(c.cancel_reason) : undefined,
       updatedAt: isoDateTime(c.updated_at),
       rowVersion: Number(c.row_version),
       isDemo: Boolean(c.is_demo),
@@ -731,6 +769,8 @@ class NeonRelationalRepository implements CoopHubRepository {
       title: String(a.title),
       activityDate: isoDateOnly(a.activity_date) || "",
       quarter: Number(a.quarter) as 1 | 2 | 3 | 4,
+      cancelled: Boolean(a.cancelled),
+      cancelReason: a.cancel_reason ? String(a.cancel_reason) : undefined,
       createdByUserId: String(a.created_by_user_id),
       createdAt: isoDateTime(a.created_at),
       isDemo: Boolean(a.is_demo),
@@ -957,13 +997,82 @@ class NeonRelationalRepository implements CoopHubRepository {
     await this.ensureMigratedAndSeeded();
     return withTransaction(async (client) => {
       await client.query(
-        `INSERT INTO commitments (id, agreement_id, partner_id, unit_id, title, target_value, unit_label, updated_at, row_version, is_demo)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [commitment.id, commitment.agreementId, commitment.partnerId, commitment.unitId, commitment.title, commitment.targetValue, commitment.unitLabel, commitment.updatedAt, commitment.rowVersion, commitment.isDemo]
+        `INSERT INTO commitments (id, agreement_id, partner_id, unit_id, title, target_value, unit_label, cancelled, cancel_reason, updated_at, row_version, is_demo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [
+          commitment.id,
+          commitment.agreementId,
+          commitment.partnerId,
+          commitment.unitId,
+          commitment.title,
+          commitment.targetValue,
+          commitment.unitLabel,
+          Boolean(commitment.cancelled),
+          commitment.cancelReason ?? null,
+          commitment.updatedAt,
+          commitment.rowVersion,
+          commitment.isDemo,
+        ]
       );
       await insertAuditLogTx(client, log);
       return commitment;
     });
+  }
+
+  async updateCommitment(
+    params: {
+      id: string;
+      title?: string;
+      targetValue?: number;
+      unitLabel?: string;
+      cancelled?: boolean;
+      cancelReason?: string;
+    },
+    log: AuditLog
+  ): Promise<{ commitment: Commitment; partnerScores: PartnerScoreResult[] }> {
+    await this.ensureMigratedAndSeeded();
+    const state = await this.listAllState();
+    const existing = state.commitments.find((c) => c.id === params.id);
+    if (!existing) throw new ValidationError("Không tìm thấy cam kết cần cập nhật.");
+    const linkedActivities = state.activities.filter((a) => a.commitmentId === existing.id && !a.cancelled);
+    for (const act of linkedActivities) {
+      const per = findPeriodForDate(state.periods, act.activityDate);
+      if (per?.isLocked) {
+        throw new ConflictError(`Kỳ "${per.name}" đã chốt, không thể sửa hoặc hủy cam kết.`);
+      }
+    }
+    const updated: Commitment = {
+      ...existing,
+      title: params.title !== undefined ? params.title.trim() : existing.title,
+      targetValue: params.targetValue !== undefined ? params.targetValue : existing.targetValue,
+      unitLabel: params.unitLabel !== undefined ? params.unitLabel.trim() : existing.unitLabel,
+      cancelled: params.cancelled !== undefined ? params.cancelled : existing.cancelled,
+      cancelReason: params.cancelReason !== undefined ? params.cancelReason.trim() : existing.cancelReason,
+      updatedAt: new Date().toISOString(),
+      rowVersion: existing.rowVersion + 1,
+    };
+    await withTransaction(async (client) => {
+      await client.query(
+        `UPDATE commitments
+         SET title = $1, target_value = $2, unit_label = $3, cancelled = $4, cancel_reason = $5, updated_at = $6, row_version = $7
+         WHERE id = $8`,
+        [
+          updated.title,
+          updated.targetValue,
+          updated.unitLabel,
+          Boolean(updated.cancelled),
+          updated.cancelReason ?? null,
+          updated.updatedAt,
+          updated.rowVersion,
+          updated.id,
+        ]
+      );
+      await insertAuditLogTx(client, log);
+    });
+    const refreshed = await this.listAllState();
+    const curPeriod = refreshed.periods.find((p) => p.isCurrent) || refreshed.periods[0];
+    const partnerScores = curPeriod ? recomputeScoresForPeriod(refreshed, curPeriod) : refreshed.partnerScores;
+    return { commitment: updated, partnerScores };
   }
 
   async createActivity(activity: Activity, log: AuditLog): Promise<Activity> {
@@ -975,13 +1084,80 @@ class NeonRelationalRepository implements CoopHubRepository {
     }
     return withTransaction(async (client) => {
       await client.query(
-        `INSERT INTO activities (id, commitment_id, agreement_id, partner_id, unit_id, title, activity_date, quarter, created_by_user_id, created_at, is_demo)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [activity.id, activity.commitmentId, activity.agreementId, activity.partnerId, activity.unitId, activity.title, activity.activityDate, getQuarterFromDate(activity.activityDate), activity.createdByUserId, activity.createdAt, activity.isDemo]
+        `INSERT INTO activities (id, commitment_id, agreement_id, partner_id, unit_id, title, activity_date, quarter, cancelled, cancel_reason, created_by_user_id, created_at, is_demo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [
+          activity.id,
+          activity.commitmentId,
+          activity.agreementId,
+          activity.partnerId,
+          activity.unitId,
+          activity.title,
+          activity.activityDate,
+          getQuarterFromDate(activity.activityDate),
+          Boolean(activity.cancelled),
+          activity.cancelReason ?? null,
+          activity.createdByUserId,
+          activity.createdAt,
+          activity.isDemo,
+        ]
       );
       await insertAuditLogTx(client, log);
       return activity;
     });
+  }
+
+  async updateActivity(
+    params: {
+      id: string;
+      title?: string;
+      activityDate?: string;
+      cancelled?: boolean;
+      cancelReason?: string;
+    },
+    log: AuditLog
+  ): Promise<{ activity: Activity; partnerScores: PartnerScoreResult[] }> {
+    await this.ensureMigratedAndSeeded();
+    const state = await this.listAllState();
+    const existing = state.activities.find((a) => a.id === params.id);
+    if (!existing) throw new ValidationError("Không tìm thấy hoạt động cần cập nhật.");
+    const oldPeriod = findPeriodForDate(state.periods, existing.activityDate);
+    if (oldPeriod?.isLocked) {
+      throw new ConflictError(`Kỳ "${oldPeriod.name}" đã chốt, không thể sửa hoặc hủy hoạt động.`);
+    }
+    const nextDate = params.activityDate ?? existing.activityDate;
+    const newPeriod = findPeriodForDate(state.periods, nextDate);
+    if (newPeriod?.isLocked) {
+      throw new ConflictError(`Kỳ "${newPeriod.name}" đã chốt, không thể chuyển hoạt động sang kỳ này.`);
+    }
+    const updated: Activity = {
+      ...existing,
+      title: params.title !== undefined ? params.title.trim() : existing.title,
+      activityDate: nextDate,
+      quarter: getQuarterFromDate(nextDate),
+      cancelled: params.cancelled !== undefined ? params.cancelled : existing.cancelled,
+      cancelReason: params.cancelReason !== undefined ? params.cancelReason.trim() : existing.cancelReason,
+    };
+    await withTransaction(async (client) => {
+      await client.query(
+        `UPDATE activities
+         SET title = $1, activity_date = $2, quarter = $3, cancelled = $4, cancel_reason = $5
+         WHERE id = $6`,
+        [
+          updated.title,
+          updated.activityDate,
+          updated.quarter,
+          Boolean(updated.cancelled),
+          updated.cancelReason ?? null,
+          updated.id,
+        ]
+      );
+      await insertAuditLogTx(client, log);
+    });
+    const refreshed = await this.listAllState();
+    const curPeriod = refreshed.periods.find((p) => p.isCurrent) || refreshed.periods[0];
+    const partnerScores = curPeriod ? recomputeScoresForPeriod(refreshed, curPeriod) : refreshed.partnerScores;
+    return { activity: updated, partnerScores };
   }
 
   async createEvidence(evidence: Evidence, log: AuditLog): Promise<Evidence> {
@@ -1308,6 +1484,177 @@ class NeonRelationalRepository implements CoopHubRepository {
     });
     return nowIso;
   }
+
+  async restoreFullBackup(params: {
+    data: CoopHubStore;
+    actor: User;
+    simulateFailure?: boolean;
+  }) {
+    await this.ensureMigratedAndSeeded();
+    const { data, actor, simulateFailure } = params;
+    const nowIso = new Date().toISOString();
+
+    await withTransaction(async (client) => {
+      // Giữ nguyên password_hash hiện có của người dùng trong DB
+      const existingPwdRes = await client.query("SELECT id, email, password_hash FROM users");
+      const pwdById = new Map<string, string>();
+      const pwdByEmail = new Map<string, string>();
+      for (const row of existingPwdRes.rows) {
+        pwdById.set(String(row.id), String(row.password_hash));
+        pwdByEmail.set(String(row.email).toLowerCase(), String(row.password_hash));
+      }
+
+      await client.query(`
+        TRUNCATE TABLE reminders, agreement_versions, evidences, activities, rubric_evaluations,
+                       commitments, period_snapshots, partner_scores, agreements, partners,
+                       evaluation_periods, audit_logs
+        CASCADE
+      `);
+
+      for (const u of data.units) {
+        await client.query(
+          `INSERT INTO units (id, code, name, short_name, description)
+           VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT (id) DO UPDATE SET code=$2, name=$3, short_name=$4, description=$5`,
+          [u.id, u.code, u.name, u.shortName, u.description]
+        );
+      }
+
+      for (const usr of data.users) {
+        const preservedHash =
+          pwdById.get(usr.id) ||
+          pwdByEmail.get(usr.email.toLowerCase()) ||
+          "LOCKED_NO_ENV_PASSWORD";
+        await client.query(
+          `INSERT INTO users (id, email, full_name, role, unit_id, title, password_hash, active, must_change_password)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+           ON CONFLICT (id) DO UPDATE SET
+             email=$2, full_name=$3, role=$4, unit_id=$5, title=$6, password_hash=$7, active=$8, must_change_password=$9`,
+          [
+            usr.id, usr.email, usr.fullName, usr.role, usr.unitId, usr.title,
+            preservedHash, usr.active !== false, Boolean(usr.mustChangePassword),
+          ]
+        );
+      }
+
+      for (const p of data.partners) {
+        await client.query(
+          `INSERT INTO partners (id, name, country, type, scope, unit_id, access_level, contact_name, contact_email, website, notes, is_demo, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+          [p.id, p.name, p.country, p.type, p.scope, p.unitId, p.accessLevel, p.contactName, p.contactEmail, p.website || "", p.notes || "", p.isDemo, p.createdAt]
+        );
+      }
+
+      for (const per of data.periods) {
+        await client.query(
+          `INSERT INTO evaluation_periods (id, name, start_date, end_date, is_current, weight_execution, weight_output, weight_impact, weight_continuity, is_locked, locked_at, locked_by, weights_note)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+          [
+            per.id, per.name, per.startDate, per.endDate, per.isCurrent,
+            per.weights.execution, per.weights.output, per.weights.impact, per.weights.continuity,
+            Boolean(per.isLocked), per.lockedAt ?? null, per.lockedBy ?? null,
+            per.weightsNote || "Đề xuất, chờ chuyên gia xác nhận",
+          ]
+        );
+      }
+
+      for (const ag of data.agreements) {
+        await client.query(
+          `INSERT INTO agreements (id, code, title, partner_id, unit_id, access_level, status, signed_date, expiry_date, is_signed, version, row_version, summary, created_by, updated_at, is_demo)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+          [ag.id, ag.code, ag.title, ag.partnerId, ag.unitId, ag.accessLevel, ag.status, ag.signedDate ?? null, ag.expiryDate ?? null, ag.isSigned, ag.version, ag.rowVersion, ag.summary, ag.createdBy, ag.updatedAt, ag.isDemo]
+        );
+        for (const v of ag.versions || []) {
+          await client.query(
+            `INSERT INTO agreement_versions (id, agreement_id, version, file_name, note, uploaded_by, uploaded_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+            [`${ag.id}-v${v.version}`, ag.id, v.version, v.fileName, v.note, v.uploadedBy, v.uploadedAt]
+          );
+        }
+      }
+
+      if (simulateFailure) {
+        throw new DatabaseError("Giả lập lỗi giữa chừng để kiểm tra rollback transaction.");
+      }
+
+      for (const cm of data.commitments) {
+        await client.query(
+          `INSERT INTO commitments (id, agreement_id, partner_id, unit_id, title, target_value, unit_label, cancelled, cancel_reason, updated_at, row_version, is_demo)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [cm.id, cm.agreementId, cm.partnerId, cm.unitId, cm.title, cm.targetValue, cm.unitLabel, Boolean(cm.cancelled), cm.cancelReason ?? null, cm.updatedAt, cm.rowVersion, cm.isDemo]
+        );
+      }
+
+      for (const act of data.activities) {
+        await client.query(
+          `INSERT INTO activities (id, commitment_id, agreement_id, partner_id, unit_id, title, activity_date, quarter, cancelled, cancel_reason, created_by_user_id, created_at, is_demo)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+          [act.id, act.commitmentId, act.agreementId, act.partnerId, act.unitId, act.title, act.activityDate, act.quarter, Boolean(act.cancelled), act.cancelReason ?? null, act.createdByUserId, act.createdAt, act.isDemo]
+        );
+      }
+
+      for (const ev of data.evidences) {
+        await client.query(
+          `INSERT INTO evidences (id, activity_id, commitment_id, agreement_id, partner_id, unit_id, title, file_name, contributed_value, uploaded_by_user_id, uploaded_by_name, uploaded_at, verified, verified_by_user_id, verified_by_name, verified_at, row_version, is_demo)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+          [ev.id, ev.activityId, ev.commitmentId, ev.agreementId, ev.partnerId, ev.unitId, ev.title, ev.fileName, ev.contributedValue, ev.uploadedByUserId, ev.uploadedByName, ev.uploadedAt, ev.verified, ev.verifiedByUserId ?? null, ev.verifiedByName ?? null, ev.verifiedAt ?? null, ev.rowVersion, ev.isDemo]
+        );
+      }
+
+      for (const r of data.rubricEvaluations || []) {
+        await client.query(
+          `INSERT INTO rubric_evaluations (id, period_id, partner_id, unit_id, dimension, level, reason, evidence_ids, scored_by_user_id, scored_by_name, scored_by_unit_id, scored_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12)`,
+          [r.id, r.periodId, r.partnerId, r.unitId, r.dimension, r.level, r.reason, JSON.stringify(r.evidenceIds || []), r.scoredByUserId, r.scoredByName, r.scoredByUnitId, r.scoredAt]
+        );
+      }
+
+      for (const snap of data.periodSnapshots || []) {
+        await client.query(
+          `INSERT INTO period_snapshots (period_id, locked_at, locked_by, weights, formula_version, scores)
+           VALUES ($1,$2,$3,$4::jsonb,$5,$6::jsonb)`,
+          [snap.periodId, snap.lockedAt, snap.lockedBy, JSON.stringify(snap.weights), snap.formulaVersion, JSON.stringify(snap.scores)]
+        );
+      }
+
+      for (const rm of data.reminders || []) {
+        await client.query(
+          `INSERT INTO reminders (id, agreement_id, threshold_days, sent_at, recipient_unit_id, message)
+           VALUES ($1,$2,$3,$4,$5,$6)`,
+          [rm.id, rm.agreementId, rm.thresholdDays, rm.sentAt, rm.recipientUnitId, rm.message]
+        );
+      }
+
+      for (const l of data.auditLogs || []) {
+        await insertAuditLogTx(client, l);
+      }
+
+      await insertAuditLogTx(client, {
+        id: `log-restore-${Date.now()}`,
+        actorId: actor.id,
+        actorName: actor.fullName,
+        actorRole: actor.role,
+        actorUnitId: actor.unitId,
+        action: "RESTORE_BACKUP",
+        entityType: "SYSTEM",
+        entityId: "full-backup",
+        summary: `${actor.fullName} đã khôi phục toàn bộ dữ liệu nghiệp vụ từ bản sao lưu (giữ nguyên mật khẩu hiện có).`,
+        createdAt: nowIso,
+      });
+    });
+
+    return {
+      units: data.units.length,
+      users: data.users.length,
+      partners: data.partners.length,
+      agreements: data.agreements.length,
+      commitments: data.commitments.length,
+      activities: data.activities.length,
+      evidences: data.evidences.length,
+      rubricEvaluations: (data.rubricEvaluations || []).length,
+      periods: data.periods.length,
+    };
+  }
 }
 
 /* ============================================================
@@ -1539,6 +1886,44 @@ export class MemoryRelationalRepository implements CoopHubRepository {
     return commitment;
   }
 
+  async updateCommitment(
+    params: {
+      id: string;
+      title?: string;
+      targetValue?: number;
+      unitLabel?: string;
+      cancelled?: boolean;
+      cancelReason?: string;
+    },
+    log: AuditLog
+  ): Promise<{ commitment: Commitment; partnerScores: PartnerScoreResult[] }> {
+    const idx = this.store.commitments.findIndex((c) => c.id === params.id);
+    if (idx < 0) throw new ValidationError("Không tìm thấy cam kết cần cập nhật.");
+    const existing = this.store.commitments[idx];
+    const linkedActivities = this.store.activities.filter((a) => a.commitmentId === existing.id && !a.cancelled);
+    for (const act of linkedActivities) {
+      const per = findPeriodForDate(this.store.periods, act.activityDate);
+      if (per?.isLocked) {
+        throw new ConflictError(`Kỳ "${per.name}" đã chốt, không thể sửa hoặc hủy cam kết.`);
+      }
+    }
+    const updated: Commitment = {
+      ...existing,
+      title: params.title !== undefined ? params.title.trim() : existing.title,
+      targetValue: params.targetValue !== undefined ? params.targetValue : existing.targetValue,
+      unitLabel: params.unitLabel !== undefined ? params.unitLabel.trim() : existing.unitLabel,
+      cancelled: params.cancelled !== undefined ? params.cancelled : existing.cancelled,
+      cancelReason: params.cancelReason !== undefined ? params.cancelReason.trim() : existing.cancelReason,
+      updatedAt: new Date().toISOString(),
+      rowVersion: existing.rowVersion + 1,
+    };
+    this.store.commitments[idx] = updated;
+    this.store.auditLogs.unshift(log);
+    const curPeriod = this.store.periods.find((p) => p.isCurrent) || this.store.periods[0];
+    const partnerScores = curPeriod ? recomputeScoresForPeriod(this.store, curPeriod) : this.store.partnerScores;
+    return { commitment: updated, partnerScores };
+  }
+
   async createActivity(activity: Activity, log: AuditLog): Promise<Activity> {
     const per = findPeriodForDate(this.store.periods, activity.activityDate);
     if (per?.isLocked) {
@@ -1547,6 +1932,43 @@ export class MemoryRelationalRepository implements CoopHubRepository {
     this.store.activities.unshift(activity);
     this.store.auditLogs.unshift(log);
     return activity;
+  }
+
+  async updateActivity(
+    params: {
+      id: string;
+      title?: string;
+      activityDate?: string;
+      cancelled?: boolean;
+      cancelReason?: string;
+    },
+    log: AuditLog
+  ): Promise<{ activity: Activity; partnerScores: PartnerScoreResult[] }> {
+    const idx = this.store.activities.findIndex((a) => a.id === params.id);
+    if (idx < 0) throw new ValidationError("Không tìm thấy hoạt động cần cập nhật.");
+    const existing = this.store.activities[idx];
+    const oldPeriod = findPeriodForDate(this.store.periods, existing.activityDate);
+    if (oldPeriod?.isLocked) {
+      throw new ConflictError(`Kỳ "${oldPeriod.name}" đã chốt, không thể sửa hoặc hủy hoạt động.`);
+    }
+    const nextDate = params.activityDate ?? existing.activityDate;
+    const newPeriod = findPeriodForDate(this.store.periods, nextDate);
+    if (newPeriod?.isLocked) {
+      throw new ConflictError(`Kỳ "${newPeriod.name}" đã chốt, không thể chuyển hoạt động sang kỳ này.`);
+    }
+    const updated: Activity = {
+      ...existing,
+      title: params.title !== undefined ? params.title.trim() : existing.title,
+      activityDate: nextDate,
+      quarter: getQuarterFromDate(nextDate),
+      cancelled: params.cancelled !== undefined ? params.cancelled : existing.cancelled,
+      cancelReason: params.cancelReason !== undefined ? params.cancelReason.trim() : existing.cancelReason,
+    };
+    this.store.activities[idx] = updated;
+    this.store.auditLogs.unshift(log);
+    const curPeriod = this.store.periods.find((p) => p.isCurrent) || this.store.periods[0];
+    const partnerScores = curPeriod ? recomputeScoresForPeriod(this.store, curPeriod) : this.store.partnerScores;
+    return { activity: updated, partnerScores };
   }
 
   async createEvidence(evidence: Evidence, log: AuditLog): Promise<Evidence> {
@@ -1759,6 +2181,58 @@ export class MemoryRelationalRepository implements CoopHubRepository {
       createdAt: nowIso,
     });
     return nowIso;
+  }
+
+  async restoreFullBackup(params: {
+    data: CoopHubStore;
+    actor: User;
+    simulateFailure?: boolean;
+  }) {
+    const { data, actor, simulateFailure } = params;
+    // Tạo bản chụp để rollback nếu có lỗi giữa chừng
+    const snapshot = structuredClone(this.store);
+    const pwdSnapshot = new Map(this.passwordHashes);
+    try {
+      const nextStore = structuredClone(data);
+      // Giữ nguyên passwordHash hiện có; tài khoản mới không có hash sẽ bị khóa fail-closed
+      for (const usr of nextStore.users) {
+        if (!this.passwordHashes.has(usr.id)) {
+          this.passwordHashes.set(usr.id, "LOCKED_NO_ENV_PASSWORD");
+        }
+      }
+      if (simulateFailure) {
+        throw new DatabaseError("Giả lập lỗi giữa chừng để kiểm tra rollback.");
+      }
+      this.store = nextStore;
+      this.store.auditLogs.unshift({
+        id: `log-restore-${Date.now()}`,
+        actorId: actor.id,
+        actorName: actor.fullName,
+        actorRole: actor.role,
+        actorUnitId: actor.unitId,
+        action: "RESTORE_BACKUP",
+        entityType: "SYSTEM",
+        entityId: "full-backup",
+        summary: `${actor.fullName} đã khôi phục toàn bộ dữ liệu nghiệp vụ từ bản sao lưu (giữ nguyên mật khẩu hiện có).`,
+        createdAt: new Date().toISOString(),
+      });
+      return {
+        units: nextStore.units.length,
+        users: nextStore.users.length,
+        partners: nextStore.partners.length,
+        agreements: nextStore.agreements.length,
+        commitments: nextStore.commitments.length,
+        activities: nextStore.activities.length,
+        evidences: nextStore.evidences.length,
+        rubricEvaluations: (nextStore.rubricEvaluations || []).length,
+        periods: nextStore.periods.length,
+      };
+    } catch (err) {
+      // Rollback toàn bộ trạng thái và bảng băm mật khẩu
+      this.store = snapshot;
+      this.passwordHashes = pwdSnapshot;
+      throw err;
+    }
   }
 }
 

@@ -1,11 +1,18 @@
 "use client";
 
-import { useState } from "react";
-import { Download, RotateCcw, ScrollText, ClipboardList } from "lucide-react";
+import { ChangeEvent, useState } from "react";
+import { Download, RotateCcw, ScrollText, ClipboardList, Upload } from "lucide-react";
 import { AuditLog, Unit, User } from "@/lib/types";
 import { filterSortPaginate } from "@/lib/list-utils";
 import { PaginationBar } from "./ListControls";
 import { ConfirmDialog } from "./ConfirmDialog";
+
+interface BackupPreview {
+  rawPayload: Record<string, unknown>;
+  exportedAt?: string;
+  exportedBy?: string;
+  counts: Array<{ label: string; count: number }>;
+}
 
 interface AuditAndGuideViewProps {
   auditLogs: AuditLog[];
@@ -28,8 +35,67 @@ export function AuditAndGuideView({
 }: AuditAndGuideViewProps) {
   const [resetting, setResetting] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [backupPreview, setBackupPreview] = useState<BackupPreview | null>(null);
+  const [confirmRestoreOpen, setConfirmRestoreOpen] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [logQuery, setLogQuery] = useState("");
   const [logPage, setLogPage] = useState(1);
+
+  async function handleSelectBackupFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const data = (parsed.data || {}) as Record<string, unknown>;
+      const len = (val: unknown) => (Array.isArray(val) ? val.length : 0);
+      if (!Array.isArray(data.partners) && !Array.isArray(parsed.funds) && !Array.isArray(parsed.evidenceFiles)) {
+        onToast("Tệp JSON không phải bản sao lưu TBU CoopHub hợp lệ.", "error");
+        return;
+      }
+      setBackupPreview({
+        rawPayload: parsed,
+        exportedAt: typeof parsed.exportedAt === "string" ? parsed.exportedAt : undefined,
+        exportedBy: typeof parsed.exportedBy === "string" ? parsed.exportedBy : undefined,
+        counts: [
+          { label: "Đơn vị", count: len(data.units) },
+          { label: "Người dùng", count: len(data.users) },
+          { label: "Đối tác", count: len(data.partners) },
+          { label: "Thỏa thuận", count: len(data.agreements) },
+          { label: "Cam kết", count: len(data.commitments) },
+          { label: "Hoạt động", count: len(data.activities) },
+          { label: "Minh chứng", count: len(data.evidences) },
+          { label: "Quỹ & học bổng", count: len(parsed.funds) },
+          { label: "Tệp minh chứng", count: len(parsed.evidenceFiles) },
+        ],
+      });
+    } catch {
+      onToast("Không thể đọc tệp sao lưu JSON.", "error");
+    }
+  }
+
+  async function handleConfirmRestore() {
+    if (!backupPreview) return;
+    setRestoring(true);
+    try {
+      const res = await fetch("/api/admin/backup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(backupPreview.rawPayload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onToast(data.error || "Không thể khôi phục từ bản sao lưu.", "error");
+        return;
+      }
+      setBackupPreview(null);
+      onToast("Đã khôi phục toàn bộ dữ liệu nghiệp vụ (giữ nguyên mật khẩu hiện có).");
+      await onRefresh();
+    } finally {
+      setRestoring(false);
+    }
+  }
 
   const pagedLogs = filterSortPaginate({
     items: auditLogs,
@@ -81,6 +147,16 @@ export function AuditAndGuideView({
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 Sao lưu JSON
               </a>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#DCE6F2] bg-white px-3.5 py-2 text-xs font-semibold text-[#16529A] hover:bg-[#F2F7FD]">
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                Khôi phục từ JSON
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={handleSelectBackupFile}
+                  className="hidden"
+                />
+              </label>
               <button
                 type="button"
                 onClick={() => setConfirmResetOpen(true)}
@@ -97,6 +173,42 @@ export function AuditAndGuideView({
             </span>
           )}
         </div>
+
+        {backupPreview ? (
+          <div className="mt-4 rounded-xl border border-[#F3DFBC] bg-[#FFFBF2] p-4 text-xs text-[#3D4E63]">
+            <p className="font-semibold text-[#0E243E]">
+              Xem trước bản sao lưu trước khi khôi phục
+            </p>
+            <p className="mt-0.5 text-[#6B5430]">
+              Xuất lúc: {backupPreview.exportedAt ? new Date(backupPreview.exportedAt).toLocaleString("vi-VN") : "—"} · Người xuất: {backupPreview.exportedBy || "—"} · <strong>Giữ nguyên mật khẩu hiện có</strong>.
+            </p>
+            <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5">
+              {backupPreview.counts.map((c) => (
+                <div key={c.label} className="rounded-lg border border-[#EEDBB9] bg-white px-2.5 py-1.5">
+                  <span className="block text-[10px] text-[#6B5430]">{c.label}</span>
+                  <span className="tabular-nums text-sm font-bold text-[#0E243E]">{c.count}</span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={restoring}
+                onClick={() => setConfirmRestoreOpen(true)}
+                className="rounded-lg bg-[#A93328] px-3.5 py-1.5 font-semibold text-white hover:bg-[#8E2A21] disabled:opacity-50"
+              >
+                {restoring ? "Đang khôi phục..." : "Xác nhận khôi phục"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setBackupPreview(null)}
+                className="rounded-lg border border-[#DCE6F2] bg-white px-3 py-1.5 font-medium text-[#435B78]"
+              >
+                Hủy xem trước
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         <ol className="mt-4 grid grid-cols-1 gap-3 text-sm md:grid-cols-2">
           {[
@@ -255,6 +367,18 @@ export function AuditAndGuideView({
         onConfirm={() => {
           setConfirmResetOpen(false);
           void handleResetDemo();
+        }}
+      />
+      <ConfirmDialog
+        open={confirmRestoreOpen}
+        tone="danger"
+        title="Xác nhận khôi phục từ bản sao lưu?"
+        description="Toàn bộ dữ liệu nghiệp vụ hiện tại sẽ được thay thế bằng bản sao lưu này trong một transaction (lỗi sẽ rollback). Mật khẩu hiện có của người dùng được giữ nguyên."
+        confirmLabel="Đồng ý khôi phục"
+        onCancel={() => setConfirmRestoreOpen(false)}
+        onConfirm={() => {
+          setConfirmRestoreOpen(false);
+          void handleConfirmRestore();
         }}
       />
     </div>

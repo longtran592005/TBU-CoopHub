@@ -9,10 +9,29 @@ import {
   listAllPrivateEvidenceFiles,
   restorePrivateEvidenceFiles,
 } from "@/lib/file-storage";
+import { CoopHubStore } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 const restoreSchema = z.object({
+  data: z
+    .object({
+      units: z.array(z.any()),
+      users: z.array(z.any()),
+      partners: z.array(z.any()),
+      agreements: z.array(z.any()),
+      commitments: z.array(z.any()),
+      activities: z.array(z.any()),
+      evidences: z.array(z.any()),
+      periods: z.array(z.any()),
+      rubricEvaluations: z.array(z.any()).optional().default([]),
+      periodSnapshots: z.array(z.any()).optional().default([]),
+      partnerScores: z.array(z.any()).optional().default([]),
+      reminders: z.array(z.any()).optional().default([]),
+      auditLogs: z.array(z.any()).optional().default([]),
+      lastResetAt: z.string().optional(),
+    })
+    .optional(),
   funds: z.array(scholarshipFundSchema).optional(),
   evidenceFiles: z
     .array(
@@ -25,6 +44,7 @@ const restoreSchema = z.object({
       })
     )
     .optional(),
+  simulateFailure: z.boolean().optional(),
 });
 
 /**
@@ -65,7 +85,7 @@ export async function GET() {
       action: "EXPORT_BACKUP",
       entityType: "SYSTEM",
       entityId: "full-backup",
-      summary: `${user.fullName} đã xuất bản sao lưu JSON (gồm ${funds.length} quỹ và ${evidenceFiles.length} tệp minh chứng, không kèm password_hash).`,
+      summary: `${user.fullName} đã xuất bản sao lưu JSON toàn hệ thống (gồm ${funds.length} quỹ và ${evidenceFiles.length} tệp minh chứng, không kèm password_hash).`,
       createdAt: new Date().toISOString(),
     });
 
@@ -84,8 +104,8 @@ export async function GET() {
 }
 
 /**
- * Khôi phục quỹ học bổng và tệp minh chứng từ bản sao lưu JSON (chỉ ADMIN).
- * Lưu ý: không tự ghi đè mật khẩu người dùng hay xóa thỏa thuận đã ký.
+ * Khôi phục toàn bộ dữ liệu nghiệp vụ trong một transaction (giữ nguyên mật khẩu hiện có),
+ * cùng quỹ học bổng và tệp minh chứng. Lỗi sẽ rollback toàn bộ.
  */
 export async function POST(req: Request) {
   try {
@@ -106,33 +126,28 @@ export async function POST(req: Request) {
       );
     }
 
+    let restoredCounts: Record<string, number> | null = null;
+    if (parsed.data.data) {
+      restoredCounts = await getRepository().restoreFullBackup({
+        data: parsed.data.data as unknown as CoopHubStore,
+        actor: user,
+        simulateFailure: parsed.data.simulateFailure,
+      });
+    }
+
     let restoredFunds = 0;
     let restoredFiles = 0;
-
     if (parsed.data.funds) {
       await replaceAllFunds(parsed.data.funds);
       restoredFunds = parsed.data.funds.length;
     }
-
     if (parsed.data.evidenceFiles) {
       restoredFiles = await restorePrivateEvidenceFiles(parsed.data.evidenceFiles);
     }
 
-    await getRepository().appendAuditLog({
-      id: `log-restore-${Date.now()}`,
-      actorId: user.id,
-      actorName: user.fullName,
-      actorRole: user.role,
-      actorUnitId: user.unitId,
-      action: "RESTORE_BACKUP",
-      entityType: "SYSTEM",
-      entityId: "full-backup",
-      summary: `${user.fullName} đã khôi phục ${restoredFunds} quỹ và ${restoredFiles} tệp minh chứng từ bản sao lưu JSON.`,
-      createdAt: new Date().toISOString(),
-    });
-
     return NextResponse.json({
       ok: true,
+      restoredCounts,
       restoredFunds,
       restoredFiles,
     });
