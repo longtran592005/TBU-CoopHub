@@ -199,13 +199,13 @@ export function AgreementsView({
             Đi qua 3 vai trò: Cán bộ đơn vị đề xuất → Phòng KHCN & HTPT thẩm định → Ban Giám hiệu phê duyệt.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
           {currentUser.role !== "DON_VI" ? (
             <button
               type="button"
               onClick={handleDispatchReminders}
               disabled={dispatching}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#C9DDF4] bg-[#F2F7FD] px-3.5 py-2 text-sm font-medium text-[#1B5AA6] transition hover:bg-[#E4EFFC] disabled:opacity-50"
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl border border-[#C9DDF4] bg-[#F2F7FD] px-3.5 py-2 text-sm font-medium text-[#1B5AA6] transition hover:bg-[#E4EFFC] disabled:opacity-50"
             >
               <BellRing className="h-4 w-4" aria-hidden="true" />
               Gửi nhắc hạn ({pendingReminders.length})
@@ -214,7 +214,7 @@ export function AgreementsView({
           <button
             type="button"
             onClick={() => setShowCreate(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#1B5AA6] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#154988]"
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-xl bg-[#1B5AA6] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#154988]"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             Tạo đề xuất

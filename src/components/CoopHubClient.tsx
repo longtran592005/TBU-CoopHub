@@ -246,27 +246,27 @@ export function CoopHubClient() {
 
       {/* Main area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-[#DCE6F2] bg-white/95 px-4 py-3 backdrop-blur sm:px-6">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[#DCE6F2] bg-white/95 px-4 py-3 backdrop-blur sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="rounded-lg border border-[#DCE6F2] p-2 text-[#435B78] lg:hidden"
+              className="shrink-0 rounded-lg border border-[#DCE6F2] p-2 text-[#435B78] lg:hidden"
               aria-label="Mở menu điều hướng"
             >
               <Menu className="h-4 w-4" />
             </button>
-            <div>
-              <h1 className="text-base font-semibold leading-tight text-[#0F2744] sm:text-lg">
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-semibold leading-tight text-[#0F2744] sm:text-lg">
                 {NAV_ITEMS.find((i) => i.key === activeTab)?.label}
               </h1>
-              <p className="text-xs text-[#647C99]">
+              <p className="truncate text-xs text-[#647C99]">
                 {currentUnit?.shortName || data.currentUser.unitId} • {data.currentUser.roleLabel}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setActiveTab("agreements")}
@@ -290,10 +290,11 @@ export function CoopHubClient() {
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE6F2] bg-white px-3 py-1.5 text-xs font-medium text-[#435B78] transition hover:border-[#BFD4EC] hover:bg-[#F2F7FD] hover:text-[#0F2744]"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE6F2] bg-white px-2.5 py-2 text-xs font-medium text-[#435B78] transition hover:border-[#BFD4EC] hover:bg-[#F2F7FD] hover:text-[#0F2744] sm:px-3 sm:py-1.5"
+              aria-label="Đăng xuất"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Đăng xuất</span>
+              <span className="hidden sm:inline">Đăng xuất</span>
             </button>
           </div>
         </header>

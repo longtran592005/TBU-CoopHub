@@ -179,7 +179,7 @@ export function ScoringView({
           </div>
         ) : (
           <p className="mt-3 text-xs text-[#647C99]">
-            Vai trò Cán bộ đơn vị chỉ được xem trọng số. Chuyển sang HTPT/BGH/Admin để cấu hình.
+            Vai trò Cán bộ đơn vị chỉ được xem trọng số. Liên hệ Phòng KHCN & HTPT, Ban Giám hiệu hoặc Admin để cấu hình.
           </p>
         )}
       </section>
@@ -191,7 +191,51 @@ export function ScoringView({
             Chi tiết điểm số & lý do xếp loại
           </h3>
         </div>
-        <div className="overflow-x-auto">
+        {/* Dạng thẻ trên điện thoại */}
+        <div className="divide-y divide-[#EEF3F9] md:hidden">
+          {partnerScores.map((sc) => (
+            <div key={sc.id} className="space-y-3 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <p className="font-semibold text-[#0F2744]">
+                  {getPartnerName(sc.partnerId)}
+                </p>
+                <ScoreBadge classification={sc.classification} score={sc.totalScore} />
+              </div>
+              <div className="grid grid-cols-4 gap-2 rounded-xl bg-[#F7FAFE] p-2.5 text-center text-xs">
+                <div>
+                  <p className="text-[11px] text-[#647C99]">Thực hiện</p>
+                  <p className="tabular-nums font-semibold text-[#0F2744]">
+                    {sc.inputs.execution ?? "—"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-[#647C99]">Đầu ra</p>
+                  <p className="tabular-nums font-semibold text-[#0F2744]">
+                    {sc.inputs.output ?? "—"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-[#647C99]">Tác động</p>
+                  <p className="tabular-nums font-semibold text-[#0F2744]">
+                    {sc.inputs.impact ?? "—"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-[#647C99]">Liên tục</p>
+                  <p className="tabular-nums font-semibold text-[#0F2744]">
+                    {sc.inputs.continuity ?? "—"}
+                  </p>
+                </div>
+              </div>
+              <p className="text-xs text-[#647C99]">
+                {sc.rationale[sc.rationale.length - 1]}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        {/* Dạng bảng trên máy tính */}
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[700px] text-left text-sm">
             <thead>
               <tr className="border-b border-[#E7EEF7] bg-[#F7FAFE] text-xs font-medium text-[#546E8C]">

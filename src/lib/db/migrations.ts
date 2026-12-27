@@ -165,4 +165,18 @@ export const MIGRATIONS: Migration[] = [
     description: "Gỡ bỏ bảng JSON đơn cũ coophub_state sau khi chuyển sang bảng quan hệ",
     sql: `DROP TABLE IF EXISTS coophub_state;`,
   },
+  {
+    version: "003_login_rate_limits",
+    description: "Thêm bảng lưu giới hạn số lần đăng nhập sai (phù hợp serverless Vercel)",
+    sql: `
+      CREATE TABLE IF NOT EXISTS login_rate_limits (
+        rate_key TEXT PRIMARY KEY,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        window_start TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        locked_until TIMESTAMPTZ,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_login_rate_limits_locked ON login_rate_limits(locked_until);
+    `,
+  },
 ];

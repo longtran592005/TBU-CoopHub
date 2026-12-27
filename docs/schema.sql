@@ -151,6 +151,14 @@ CREATE TABLE IF NOT EXISTS system_meta (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS login_rate_limits (
+  rate_key TEXT PRIMARY KEY,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  window_start TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  locked_until TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Indexes phục vụ phân quyền RBAC và truy vấn nhanh
 CREATE INDEX IF NOT EXISTS idx_partners_unit_access ON partners(unit_id, access_level);
 CREATE INDEX IF NOT EXISTS idx_agreements_unit_access ON agreements(unit_id, access_level);

@@ -68,6 +68,51 @@ describe("Bảo mật xác thực & SESSION_SECRET", () => {
     const res = await sessionRoute.POST();
     expect(res.status).toBe(410);
   });
+
+  it("tự động mở khóa tài khoản đang LOCKED_NO_ENV_PASSWORD khi đã có biến môi trường", async () => {
+    const prev = process.env.DEMO_DEFAULT_PASSWORD;
+    try {
+      const repo = new MemoryRelationalRepository();
+      // Giả lập tài khoản từng bị khóa khi seed lúc chưa có env
+      await repo.updateUserPasswordHash("user-bgh", "LOCKED_NO_ENV_PASSWORD");
+
+      // Sau khi quản trị viên cấu hình DEMO_DEFAULT_PASSWORD
+      process.env.DEMO_DEFAULT_PASSWORD = "UnlockDemoPassword#2026";
+      const unlocked = await repo.findUserByEmailWithPassword("hieutruong.demo@tbu.edu.vn");
+      expect(unlocked).not.toBeNull();
+      expect(unlocked!.passwordHash.startsWith("scrypt:")).toBe(true);
+      expect(await verifyPassword("UnlockDemoPassword#2026", unlocked!.passwordHash)).toBe(true);
+    } finally {
+      if (prev !== undefined) process.env.DEMO_DEFAULT_PASSWORD = prev;
+      else delete process.env.DEMO_DEFAULT_PASSWORD;
+    }
+  });
+
+  it("giới hạn đăng nhập sai (rate limit) khóa sau 5 lần và mở lại sau khi xóa", async () => {
+    const repo = new MemoryRelationalRepository();
+    const key = "test.user@tbu.edu.vn|10.0.0.1";
+    const maxAttempts = 5;
+    const windowMs = 15 * 60 * 1000;
+
+    for (let i = 1; i <= 4; i++) {
+      const st = await repo.recordFailedLogin(key, maxAttempts, windowMs);
+      expect(st.allowed).toBe(true);
+      expect(st.attempts).toBe(i);
+    }
+
+    const fifth = await repo.recordFailedLogin(key, maxAttempts, windowMs);
+    expect(fifth.allowed).toBe(false);
+    expect(fifth.attempts).toBe(5);
+    expect(fifth.retryAfterSeconds).toBeGreaterThan(0);
+
+    const check = await repo.checkLoginRateLimit(key, maxAttempts, windowMs);
+    expect(check.allowed).toBe(false);
+
+    await repo.clearLoginRateLimit(key);
+    const afterClear = await repo.checkLoginRateLimit(key, maxAttempts, windowMs);
+    expect(afterClear.allowed).toBe(true);
+    expect(afterClear.attempts).toBe(0);
+  });
 });
 
 describe("Vượt quyền giữa các đơn vị (Cross-unit RBAC)", () => {

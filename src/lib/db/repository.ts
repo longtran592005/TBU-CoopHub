@@ -25,10 +25,20 @@ export interface UserWithPassword extends User {
   passwordHash: string;
 }
 
+export interface RateLimitStatus {
+  allowed: boolean;
+  attempts: number;
+  retryAfterSeconds: number;
+}
+
 export interface CoopHubRepository {
   readonly mode: "neon-postgres" | "memory-relational";
   findUserById(id: string): Promise<User | null>;
   findUserByEmailWithPassword(email: string): Promise<UserWithPassword | null>;
+  updateUserPasswordHash(userId: string, passwordHash: string): Promise<void>;
+  checkLoginRateLimit(key: string, maxAttempts: number, windowMs: number): Promise<RateLimitStatus>;
+  recordFailedLogin(key: string, maxAttempts: number, windowMs: number): Promise<RateLimitStatus>;
+  clearLoginRateLimit(key: string): Promise<void>;
   listAllState(): Promise<CoopHubStore>;
   createPartner(partner: Partner, log: AuditLog): Promise<Partner>;
   createAgreement(agreement: Agreement, log: AuditLog): Promise<Agreement>;
@@ -391,10 +401,122 @@ class NeonRelationalRepository implements CoopHubRepository {
     );
     if (res.rows.length === 0) return null;
     const row = res.rows[0];
+    const userId = String(row.id);
+    let passwordHash = String(row.password_hash || "");
+
+    // Tự động mở khóa tài khoản DEMO đang LOCKED_NO_ENV_PASSWORD khi biến môi trường đã được cấu hình
+    if (
+      Boolean(row.is_demo) &&
+      (!passwordHash || passwordHash === "LOCKED_NO_ENV_PASSWORD")
+    ) {
+      const envPass = getDemoUserPasswordFromEnv(userId);
+      if (envPass) {
+        passwordHash = await hashPassword(envPass);
+        await this.updateUserPasswordHash(userId, passwordHash);
+      }
+    }
+
     return {
       ...this.mapUserRow(row),
-      passwordHash: String(row.password_hash || ""),
+      passwordHash,
     };
+  }
+
+  async updateUserPasswordHash(userId: string, passwordHash: string): Promise<void> {
+    await this.ensureMigratedAndSeeded();
+    await withTransaction(async (client) => {
+      await client.query(
+        "UPDATE users SET password_hash = $1 WHERE id = $2",
+        [passwordHash, userId]
+      );
+    });
+  }
+
+  async checkLoginRateLimit(
+    key: string,
+    maxAttempts: number,
+    windowMs: number
+  ): Promise<RateLimitStatus> {
+    await this.ensureMigratedAndSeeded();
+    const res = await getPool().query(
+      "SELECT attempts, window_start, locked_until FROM login_rate_limits WHERE rate_key = $1 LIMIT 1",
+      [key]
+    );
+    if (res.rows.length === 0) {
+      return { allowed: true, attempts: 0, retryAfterSeconds: 0 };
+    }
+    const row = res.rows[0];
+    const now = Date.now();
+    const lockedUntilMs = row.locked_until ? new Date(row.locked_until).getTime() : 0;
+    if (lockedUntilMs > now) {
+      return {
+        allowed: false,
+        attempts: Number(row.attempts),
+        retryAfterSeconds: Math.max(1, Math.ceil((lockedUntilMs - now) / 1000)),
+      };
+    }
+    const windowStartMs = new Date(row.window_start).getTime();
+    if (now - windowStartMs > windowMs) {
+      return { allowed: true, attempts: 0, retryAfterSeconds: 0 };
+    }
+    const attempts = Number(row.attempts);
+    return {
+      allowed: attempts < maxAttempts,
+      attempts,
+      retryAfterSeconds: attempts >= maxAttempts ? Math.ceil(windowMs / 1000) : 0,
+    };
+  }
+
+  async recordFailedLogin(
+    key: string,
+    maxAttempts: number,
+    windowMs: number
+  ): Promise<RateLimitStatus> {
+    await this.ensureMigratedAndSeeded();
+    return withTransaction(async (client) => {
+      const now = new Date();
+      const nowMs = now.getTime();
+      const curRes = await client.query(
+        "SELECT attempts, window_start, locked_until FROM login_rate_limits WHERE rate_key = $1 FOR UPDATE",
+        [key]
+      );
+
+      let attempts = 1;
+      let windowStart = now;
+      if (curRes.rows.length > 0) {
+        const cur = curRes.rows[0];
+        const prevStartMs = new Date(cur.window_start).getTime();
+        if (nowMs - prevStartMs <= windowMs) {
+          attempts = Number(cur.attempts) + 1;
+          windowStart = new Date(prevStartMs);
+        }
+      }
+
+      const lockedUntil =
+        attempts >= maxAttempts ? new Date(nowMs + windowMs) : null;
+
+      await client.query(
+        `INSERT INTO login_rate_limits (rate_key, attempts, window_start, locked_until, updated_at)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (rate_key) DO UPDATE
+         SET attempts = EXCLUDED.attempts,
+             window_start = EXCLUDED.window_start,
+             locked_until = EXCLUDED.locked_until,
+             updated_at = EXCLUDED.updated_at`,
+        [key, attempts, windowStart.toISOString(), lockedUntil ? lockedUntil.toISOString() : null, now.toISOString()]
+      );
+
+      return {
+        allowed: !lockedUntil,
+        attempts,
+        retryAfterSeconds: lockedUntil ? Math.ceil(windowMs / 1000) : 0,
+      };
+    });
+  }
+
+  async clearLoginRateLimit(key: string): Promise<void> {
+    await this.ensureMigratedAndSeeded();
+    await getPool().query("DELETE FROM login_rate_limits WHERE rate_key = $1", [key]);
   }
 
   async listAllState(): Promise<CoopHubStore> {
@@ -1044,6 +1166,10 @@ export class MemoryRelationalRepository implements CoopHubRepository {
   readonly mode = "memory-relational" as const;
   private store: CoopHubStore;
   private passwordHashes = new Map<string, string>();
+  private rateLimits = new Map<
+    string,
+    { attempts: number; windowStartMs: number; lockedUntilMs: number | null }
+  >();
 
   constructor() {
     this.store = createDemoStore();
@@ -1051,9 +1177,9 @@ export class MemoryRelationalRepository implements CoopHubRepository {
 
   private async ensurePasswordHash(userId: string): Promise<string> {
     const existing = this.passwordHashes.get(userId);
-    if (existing) return existing;
+    if (existing && existing !== "LOCKED_NO_ENV_PASSWORD") return existing;
     const envPass = getDemoUserPasswordFromEnv(userId);
-    if (!envPass) return "";
+    if (!envPass) return existing || "";
     const hashed = await hashPassword(envPass);
     this.passwordHashes.set(userId, hashed);
     return hashed;
@@ -1069,6 +1195,61 @@ export class MemoryRelationalRepository implements CoopHubRepository {
     if (!user) return null;
     const passwordHash = await this.ensurePasswordHash(user.id);
     return { ...user, passwordHash };
+  }
+
+  async updateUserPasswordHash(userId: string, passwordHash: string): Promise<void> {
+    this.passwordHashes.set(userId, passwordHash);
+  }
+
+  async checkLoginRateLimit(
+    key: string,
+    maxAttempts: number,
+    windowMs: number
+  ): Promise<RateLimitStatus> {
+    const entry = this.rateLimits.get(key);
+    if (!entry) return { allowed: true, attempts: 0, retryAfterSeconds: 0 };
+    const now = Date.now();
+    if (entry.lockedUntilMs && entry.lockedUntilMs > now) {
+      return {
+        allowed: false,
+        attempts: entry.attempts,
+        retryAfterSeconds: Math.max(1, Math.ceil((entry.lockedUntilMs - now) / 1000)),
+      };
+    }
+    if (now - entry.windowStartMs > windowMs) {
+      return { allowed: true, attempts: 0, retryAfterSeconds: 0 };
+    }
+    return {
+      allowed: entry.attempts < maxAttempts,
+      attempts: entry.attempts,
+      retryAfterSeconds: entry.attempts >= maxAttempts ? Math.ceil(windowMs / 1000) : 0,
+    };
+  }
+
+  async recordFailedLogin(
+    key: string,
+    maxAttempts: number,
+    windowMs: number
+  ): Promise<RateLimitStatus> {
+    const now = Date.now();
+    const prev = this.rateLimits.get(key);
+    let attempts = 1;
+    let windowStartMs = now;
+    if (prev && now - prev.windowStartMs <= windowMs) {
+      attempts = prev.attempts + 1;
+      windowStartMs = prev.windowStartMs;
+    }
+    const lockedUntilMs = attempts >= maxAttempts ? now + windowMs : null;
+    this.rateLimits.set(key, { attempts, windowStartMs, lockedUntilMs });
+    return {
+      allowed: !lockedUntilMs,
+      attempts,
+      retryAfterSeconds: lockedUntilMs ? Math.ceil(windowMs / 1000) : 0,
+    };
+  }
+
+  async clearLoginRateLimit(key: string): Promise<void> {
+    this.rateLimits.delete(key);
   }
 
   async listAllState(): Promise<CoopHubStore> {

@@ -9,10 +9,21 @@ import { getRepository } from "@/lib/db/repository";
 import { getErrorPayload } from "@/lib/errors";
 import { verifyPassword } from "@/lib/password";
 
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCK_WINDOW_MS = 15 * 60 * 1000; // 15 phút
+
 const loginSchema = z.object({
   email: z.string().email("Vui lòng nhập email hợp lệ."),
   password: z.string().min(1, "Vui lòng nhập mật khẩu."),
 });
+
+function getClientIp(req: Request): string {
+  const fwd = req.headers.get("x-forwarded-for");
+  if (fwd) {
+    return fwd.split(",")[0].trim() || "unknown";
+  }
+  return req.headers.get("x-real-ip")?.trim() || "local";
+}
 
 export async function POST(req: Request) {
   try {
@@ -25,9 +36,35 @@ export async function POST(req: Request) {
       );
     }
 
+    const emailNormalized = parsed.data.email.trim().toLowerCase();
+    const clientIp = getClientIp(req);
+    const rateKey = `${emailNormalized}|${clientIp}`;
+
     const repo = getRepository();
-    const found = await repo.findUserByEmailWithPassword(parsed.data.email);
+
+    // Kiểm tra giới hạn số lần đăng nhập sai lưu trong DB (hoạt động bền vững trên serverless)
+    const limitStatus = await repo.checkLoginRateLimit(
+      rateKey,
+      MAX_FAILED_ATTEMPTS,
+      LOCK_WINDOW_MS
+    );
+    if (!limitStatus.allowed) {
+      const waitMinutes = Math.max(1, Math.ceil(limitStatus.retryAfterSeconds / 60));
+      return NextResponse.json(
+        {
+          error: `Bạn đã nhập sai quá ${MAX_FAILED_ATTEMPTS} lần. Vui lòng thử lại sau ${waitMinutes} phút.`,
+          code: "RATE_LIMITED",
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(limitStatus.retryAfterSeconds) },
+        }
+      );
+    }
+
+    const found = await repo.findUserByEmailWithPassword(emailNormalized);
     if (!found) {
+      await repo.recordFailedLogin(rateKey, MAX_FAILED_ATTEMPTS, LOCK_WINDOW_MS);
       return NextResponse.json(
         { error: "Email hoặc mật khẩu không đúng." },
         { status: 401 }
@@ -38,7 +75,7 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error:
-            "Tài khoản DEMO chưa được cấu hình mật khẩu trong biến môi trường máy chủ (DEMO_DEFAULT_PASSWORD hoặc DEMO_*_PASSWORD).",
+            "Tài khoản hiện chưa được kích hoạt mật khẩu. Vui lòng liên hệ quản trị viên.",
         },
         { status: 503 }
       );
@@ -46,11 +83,32 @@ export async function POST(req: Request) {
 
     const ok = await verifyPassword(parsed.data.password, found.passwordHash);
     if (!ok) {
+      const nextStatus = await repo.recordFailedLogin(
+        rateKey,
+        MAX_FAILED_ATTEMPTS,
+        LOCK_WINDOW_MS
+      );
+      if (!nextStatus.allowed) {
+        const waitMinutes = Math.max(1, Math.ceil(nextStatus.retryAfterSeconds / 60));
+        return NextResponse.json(
+          {
+            error: `Bạn đã nhập sai quá ${MAX_FAILED_ATTEMPTS} lần. Tài khoản tạm khóa ${waitMinutes} phút.`,
+            code: "RATE_LIMITED",
+          },
+          {
+            status: 429,
+            headers: { "Retry-After": String(nextStatus.retryAfterSeconds) },
+          }
+        );
+      }
       return NextResponse.json(
         { error: "Email hoặc mật khẩu không đúng." },
         { status: 401 }
       );
     }
+
+    // Đăng nhập thành công -> xóa bộ đếm sai
+    await repo.clearLoginRateLimit(rateKey);
 
     const token = createSessionToken(found.id);
     const { passwordHash: _ignored, ...safeUser } = found;

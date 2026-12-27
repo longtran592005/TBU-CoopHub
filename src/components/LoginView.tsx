@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRight, Eye, EyeOff, Lock, LogIn, ShieldCheck } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, LogIn, ShieldCheck } from "lucide-react";
 
 interface LoginViewProps {
   onSuccess: () => Promise<void>;
@@ -12,15 +12,17 @@ const VALUE_CHAIN = ["Cam kết", "Hoạt động", "Kết quả", "Tác động
 const VERIFIED_FACULTIES = [
   {
     name: "Khoa Công nghệ và Kỹ thuật",
-    detail: "3 ngành: CNTT, CK, DDT",
+    detail:
+      "Công nghệ thông tin; Công nghệ kỹ thuật cơ khí; Công nghệ kỹ thuật điện, điện tử.",
   },
   {
     name: "Khoa Kinh tế, Luật và Quan hệ quốc tế",
-    detail: "7 ngành: QLKT, QTKD, TCNH, KT, LUAT, CCT, QHQT",
+    detail:
+      "Kinh tế; Quản trị kinh doanh; Tài chính – Ngân hàng; Kế toán; Luật; Chính trị học; Quan hệ\u00A0quốc\u00A0tế.",
   },
   {
     name: "Khoa Sư phạm và Giáo dục",
-    detail: "Đào tạo & hợp tác nghiên cứu giáo dục",
+    detail: "Đào tạo và hợp tác nghiên cứu giáo dục.",
   },
 ];
 
@@ -56,7 +58,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-[#F4F8FC]">
-      <div className="grid min-h-screen w-full lg:grid-cols-[1.08fr_0.92fr]">
+      <div className="grid min-h-screen w-full lg:grid-cols-[1.12fr_0.88fr]">
         {/* Cột bản sắc Trường Đại học Thái Bình (desktop) */}
         <section className="tbu-hero-grid relative hidden flex-col justify-between p-12 text-white lg:flex xl:p-16">
           <div>
@@ -69,12 +71,13 @@ export function LoginView({ onSuccess }: LoginViewProps) {
               </span>
             </div>
 
-            <h1 className="mt-10 max-w-xl text-4xl font-bold leading-[1.18] tracking-tight text-white xl:text-[42px]">
-              Quản lý và đánh giá hiệu quả hợp tác đại học
+            <h1 className="mt-10 max-w-xl text-4xl font-bold leading-[1.2] tracking-tight text-white xl:text-[42px]">
+              Quản lý và đánh giá{" "}
+              <span className="whitespace-nowrap">hiệu quả</span> hợp tác đại học
             </h1>
 
             <p className="mt-4 max-w-lg text-base leading-relaxed text-blue-100/90">
-              Hệ thống TBU CoopHub theo dõi trọn vòng đời đối tác, thỏa thuận và minh chứng thực hiện cho các khóa đào tạo K12–K15 theo chuỗi đo lường thống nhất.
+              Hệ thống TBU CoopHub theo dõi trọn vòng đời đối tác, thỏa thuận và minh chứng thực hiện theo chuỗi đo lường thống nhất của nhà trường.
             </p>
 
             {/* Chuỗi giá trị cốt lõi */}
@@ -95,7 +98,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
             </div>
           </div>
 
-          {/* Cơ cấu 3 Khoa chính thức (dữ liệu đã xác minh từ tài liệu nguồn) */}
+          {/* Cơ cấu 3 Khoa với tên ngành đầy đủ */}
           <div className="mt-12 space-y-3">
             <p className="text-xs font-medium text-blue-200">
               Cơ cấu 3 Khoa đào tạo thuộc hệ thống
@@ -107,7 +110,9 @@ export function LoginView({ onSuccess }: LoginViewProps) {
                   className="rounded-2xl border border-white/15 bg-white/[0.08] px-4 py-3 backdrop-blur-sm"
                 >
                   <p className="text-sm font-semibold text-white">{fac.name}</p>
-                  <p className="mt-0.5 text-xs text-blue-100/80">{fac.detail}</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-blue-100/85">
+                    {fac.detail}
+                  </p>
                 </div>
               ))}
             </div>
@@ -142,7 +147,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
                 Đăng nhập hệ thống
               </h2>
               <p className="mt-1.5 text-sm leading-relaxed text-[#5B7492]">
-                Sử dụng email công vụ và mật khẩu được cấp để truy cập dữ liệu theo đúng vai trò và đơn vị.
+                Sử dụng email công vụ và mật khẩu được cấp để truy cập dữ liệu theo đúng vai trò và đơn vị phụ trách.
               </p>
 
               {error ? (
@@ -169,7 +174,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
                     autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="ten.demo@tbu.edu.vn"
+                    placeholder="ten.donvi@tbu.edu.vn"
                     className="w-full rounded-xl border border-[#DAE5F2] bg-[#F8FBFF] px-3.5 py-2.5 text-sm text-[#0E243E] placeholder:text-[#7E96B0] transition focus:border-[#16529A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#3680C9]/20"
                   />
                 </div>
@@ -223,18 +228,14 @@ export function LoginView({ onSuccess }: LoginViewProps) {
                   aria-hidden="true"
                 />
                 <span>
-                  Mật khẩu được băm bằng <strong className="font-semibold text-[#0E243E]">scrypt</strong> và kiểm tra quyền truy cập hoàn toàn ở máy chủ. Tài khoản DEMO sử dụng mật khẩu từ biến môi trường.
+                  Quyền xem và chỉnh sửa dữ liệu được kiểm soát theo vai trò và đơn vị. Nếu chưa có hoặc quên mật khẩu, vui lòng liên hệ Phòng Khoa học Công nghệ và Hợp tác Phát triển.
                 </span>
               </div>
             </div>
 
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-[#5B7492]">
-              <span className="inline-flex items-center gap-1">
-                <Lock className="h-3 w-3" aria-hidden="true" />
-                Phiên ký HMAC-SHA256
-              </span>
-              <span>Cam kết → Hoạt động → Kết quả → Tác động</span>
-            </div>
+            <p className="mt-5 text-center text-[11px] text-[#5B7492]">
+              Trường Đại học Thái Bình — Cam kết → Hoạt động → Kết quả → Tác động
+            </p>
           </div>
         </section>
       </div>

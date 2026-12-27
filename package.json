@@ -12,7 +12,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "eval:ai": "node scripts/eval-ai.mjs",
-    "db:migrate": "node scripts/migrate.mjs"
+    "db:migrate": "node scripts/migrate.mjs",
+    "db:set-demo-passwords": "node scripts/set-demo-passwords.mjs",
+    "test:neon": "vitest run tests/neon-integration.test.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",
