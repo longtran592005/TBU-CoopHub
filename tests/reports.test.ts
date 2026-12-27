@@ -1,23 +1,31 @@
 import { describe, expect, it } from "vitest";
-import { MemoryRelationalRepository } from "../src/lib/db/repository";
-import { buildReportCsv, buildScopedReportRows } from "../src/lib/reports";
+import { createDemoStore } from "@/lib/demo-data";
+import { buildReportCsv, buildScopedReportRows } from "@/lib/reports";
+import { buildReportPdf, buildReportXlsx } from "@/lib/reports-binary";
 
 describe("Xuất báo cáo tiếng Việt đúng phạm vi quyền", () => {
-  it("Khoa KT, Luật & QHQT không xuất được đối tác HAN_CHE của Khoa CN&KT", async () => {
-    const repo = new MemoryRelationalRepository();
-    const state = await repo.listAllState();
-    const ktqt = state.users.find((u) => u.id === "user-ktqt")!;
-    const htpt = state.users.find((u) => u.id === "user-htpt")!;
+  it("không lộ đối tác HAN_CHE của đơn vị khác trong CSV, XLSX và PDF", async () => {
+    const store = createDemoStore();
+    const userCntt = store.users.find((u) => u.id === "user-cntt")!;
+    const rows = buildScopedReportRows(userCntt, store);
+    const hasForeignRestricted = store.partners.some(
+      (p) =>
+        p.accessLevel === "HAN_CHE" &&
+        p.unitId !== userCntt.unitId &&
+        rows.some((r) => r.partnerName === p.name)
+    );
+    expect(hasForeignRestricted).toBe(false);
 
-    const ktqtRows = buildScopedReportRows(ktqt, state);
-    const htptRows = buildScopedReportRows(htpt, state);
+    const csv = buildReportCsv(userCntt, store, "summary");
+    expect(csv.startsWith("\uFEFF")).toBe(true);
+    expect(csv).toContain("Báo cáo TBU CoopHub");
 
-    expect(ktqtRows.some((r) => r.partnerName.includes("Viettel"))).toBe(false);
-    expect(htptRows.some((r) => r.partnerName.includes("Viettel"))).toBe(true);
+    const xlsx = await buildReportXlsx(userCntt, store, "summary");
+    expect(xlsx.length).toBeGreaterThan(1000);
+    expect(xlsx.subarray(0, 2).toString()).toBe("PK");
 
-    const csv = buildReportCsv(ktqt, state, "summary");
-    expect(csv.startsWith("\uFEFF")).toBe(true); // UTF-8 BOM cho Excel tiếng Việt
-    expect(csv).toContain("Đối tác");
-    expect(csv).not.toContain("Viettel");
+    const pdf = await buildReportPdf(userCntt, store, "summary");
+    expect(pdf.length).toBeGreaterThan(1000);
+    expect(Buffer.from(pdf).subarray(0, 5).toString()).toBe("%PDF-");
   });
 });

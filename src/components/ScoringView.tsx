@@ -233,17 +233,31 @@ export function ScoringView({
           )}
         </div>
 
-        {canLockPeriod ? (
-          <button
-            type="button"
-            onClick={handleLockPeriod}
-            disabled={locking}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0C3362] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#16529A] disabled:opacity-50"
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/api/reports/export?format=xlsx&scope=summary"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#C9DDF4] bg-white px-3 py-2 text-xs font-semibold text-[#16529A] transition hover:bg-[#F2F7FD]"
           >
-            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-            {locking ? "Đang chốt..." : "Chốt kỳ đánh giá"}
-          </button>
-        ) : null}
+            Xuất Excel (.xlsx)
+          </a>
+          <a
+            href="/api/reports/export?format=pdf&scope=summary"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#C9DDF4] bg-white px-3 py-2 text-xs font-semibold text-[#16529A] transition hover:bg-[#F2F7FD]"
+          >
+            Xuất PDF
+          </a>
+          {canLockPeriod ? (
+            <button
+              type="button"
+              onClick={handleLockPeriod}
+              disabled={locking}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0C3362] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#16529A] disabled:opacity-50"
+            >
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              {locking ? "Đang chốt..." : "Chốt kỳ đánh giá"}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {/* Trọng số cấu hình */}
