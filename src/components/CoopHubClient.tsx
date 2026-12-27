@@ -443,6 +443,8 @@ export function CoopHubClient() {
             <FundsView
               partners={data.partners}
               agreements={data.agreements}
+              currentUser={data.currentUser}
+              onToast={showToast}
             />
           ) : null}
 

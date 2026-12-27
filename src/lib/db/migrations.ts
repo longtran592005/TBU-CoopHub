@@ -281,4 +281,24 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT FALSE;
     `,
   },
+  {
+    version: "007_scholarship_funds",
+    description: "Lưu trữ bảng Quỹ & Học bổng trên DB (không lưu dữ liệu cá nhân sinh viên)",
+    sql: `
+      CREATE TABLE IF NOT EXISTS scholarship_funds (
+        id TEXT PRIMARY KEY,
+        partner_id TEXT NOT NULL REFERENCES partners(id) ON DELETE RESTRICT,
+        agreement_id TEXT NOT NULL REFERENCES agreements(id) ON DELETE RESTRICT,
+        source_name TEXT NOT NULL,
+        year INTEGER NOT NULL,
+        committed_amount_vnd NUMERIC(18, 0) NOT NULL DEFAULT 0,
+        disbursed_amount_vnd NUMERIC(18, 0) NOT NULL DEFAULT 0,
+        recipient_count INTEGER NOT NULL DEFAULT 0,
+        purpose TEXT NOT NULL,
+        is_demo BOOLEAN NOT NULL DEFAULT FALSE,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_funds_agreement ON scholarship_funds(agreement_id);
+    `,
+  },
 ];
