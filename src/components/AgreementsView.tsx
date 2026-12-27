@@ -14,9 +14,14 @@ import {
   X,
 } from "lucide-react";
 import {
+  Activity,
   Agreement,
   AgreementStatus,
+  Commitment,
+  EvaluationPeriod,
+  Evidence,
   Partner,
+  PartnerScoreResult,
   ReminderLog,
   Unit,
   User,
@@ -25,6 +30,7 @@ import { PendingReminder } from "@/lib/reminders";
 import { getAvailableTransitions } from "@/lib/workflow";
 import { AccessBadge, StatusBadge } from "./StatusBadges";
 import { EmptyState } from "./StateFeedback";
+import { AgreementChainTree } from "./AgreementChainTree";
 import { formatDateVN } from "@/lib/format";
 
 const WORKFLOW_STEPS: Array<{ key: AgreementStatus; label: string }> = [
@@ -37,6 +43,11 @@ const WORKFLOW_STEPS: Array<{ key: AgreementStatus; label: string }> = [
 interface AgreementsViewProps {
   agreements: Agreement[];
   partners: Partner[];
+  commitments: Commitment[];
+  activities: Activity[];
+  evidences: Evidence[];
+  partnerScores: PartnerScoreResult[];
+  currentPeriod?: EvaluationPeriod;
   units: Unit[];
   currentUser: User;
   pendingReminders: PendingReminder[];
@@ -48,6 +59,11 @@ interface AgreementsViewProps {
 export function AgreementsView({
   agreements,
   partners,
+  commitments,
+  activities,
+  evidences,
+  partnerScores,
+  currentPeriod,
   units,
   currentUser,
   pendingReminders,
@@ -498,6 +514,19 @@ export function AgreementsView({
                   </button>
                 </div>
               </div>
+
+              {/* Cây liên kết Cam kết -> Hoạt động -> Minh chứng -> Điểm */}
+              <AgreementChainTree
+                agreement={selected}
+                commitments={commitments}
+                activities={activities}
+                evidences={evidences}
+                partnerScore={partnerScores.find((s) => s.partnerId === selected.partnerId)}
+                currentUser={currentUser}
+                isPeriodLocked={Boolean(currentPeriod?.isLocked)}
+                onRefresh={onRefresh}
+                onToast={onToast}
+              />
             </div>
           ) : null}
         </div>

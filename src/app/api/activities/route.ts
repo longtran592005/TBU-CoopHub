@@ -4,7 +4,7 @@ import { requireAuth } from "@/lib/auth";
 import { getRepository } from "@/lib/db/repository";
 import { getErrorPayload } from "@/lib/errors";
 import { getQuarterFromDate } from "@/lib/format";
-import { canViewRecord } from "@/lib/rbac";
+import { canEditUnitRecord } from "@/lib/rbac";
 
 const createActivitySchema = z.object({
   commitmentId: z.string().min(1),
@@ -29,8 +29,11 @@ export async function POST(req: Request) {
     const cm = store.commitments.find((c) => c.id === parsed.data.commitmentId);
     if (!cm) return NextResponse.json({ error: "Không tìm thấy cam kết." }, { status: 404 });
     const ag = store.agreements.find((a) => a.id === cm.agreementId);
-    if (!ag || !canViewRecord(user, ag)) {
-      return NextResponse.json({ error: "Không có quyền với cam kết này." }, { status: 403 });
+    if (!ag || !canEditUnitRecord(user, ag)) {
+      return NextResponse.json(
+        { error: "Bạn không có quyền thêm hoạt động vào hồ sơ của đơn vị khác." },
+        { status: 403 }
+      );
     }
 
     const nowIso = new Date().toISOString();

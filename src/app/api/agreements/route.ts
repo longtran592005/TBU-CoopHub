@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { getRepository } from "@/lib/db/repository";
 import { getErrorPayload } from "@/lib/errors";
-import { canViewRecord, filterVisibleRecords } from "@/lib/rbac";
+import { canEditUnitRecord, filterVisibleRecords } from "@/lib/rbac";
 
 const createAgreementSchema = z.object({
   code: z.string().min(3).max(40),
@@ -46,9 +46,9 @@ export async function POST(req: Request) {
     if (!partner) {
       return NextResponse.json({ error: "Không tìm thấy đối tác." }, { status: 404 });
     }
-    if (!canViewRecord(user, partner)) {
+    if (!canEditUnitRecord(user, partner)) {
       return NextResponse.json(
-        { error: "Bạn không có quyền tạo thỏa thuận cho đối tác hạn chế của đơn vị khác." },
+        { error: "Bạn không có quyền tạo thỏa thuận cho đối tác của đơn vị khác." },
         { status: 403 }
       );
     }

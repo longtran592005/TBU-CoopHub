@@ -361,7 +361,8 @@ export function computePartnerScoreFromChain(params: {
       ? Math.round((activeQuarters / startedQuarters) * 1000) / 10
       : null;
 
-  // 3. Đầu ra & 4. Tác động: bắt buộc có RubricEvaluation gắn minh chứng đã xác nhận hợp lệ
+  // 3. Đầu ra & 4. Tác động: bắt buộc có RubricEvaluation gắn minh chứng đã xác nhận hợp lệ.
+  // Nếu BẤT KỲ minh chứng nào trong danh sách evidenceIds bị bỏ xác nhận -> đánh giá không còn hiệu lực.
   const validVerifiedIds = new Set(verifiedEvidences.map((e) => e.id));
   const outcomeEval =
     rubricEvaluations.find(
@@ -370,7 +371,8 @@ export function computePartnerScoreFromChain(params: {
         r.partnerId === partnerId &&
         r.dimension === "OUTCOME" &&
         r.reason.trim().length > 0 &&
-        r.evidenceIds.some((id) => validVerifiedIds.has(id))
+        r.evidenceIds.length > 0 &&
+        r.evidenceIds.every((id) => validVerifiedIds.has(id))
     ) || null;
 
   const impactEval =
@@ -380,7 +382,8 @@ export function computePartnerScoreFromChain(params: {
         r.partnerId === partnerId &&
         r.dimension === "IMPACT" &&
         r.reason.trim().length > 0 &&
-        r.evidenceIds.some((id) => validVerifiedIds.has(id))
+        r.evidenceIds.length > 0 &&
+        r.evidenceIds.every((id) => validVerifiedIds.has(id))
     ) || null;
 
   const inputs: PartnerScoreInput = {

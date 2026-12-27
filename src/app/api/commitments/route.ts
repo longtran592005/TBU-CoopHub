@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { getRepository } from "@/lib/db/repository";
 import { getErrorPayload } from "@/lib/errors";
-import { canViewRecord } from "@/lib/rbac";
+import { canEditUnitRecord } from "@/lib/rbac";
 
 const createCommitmentSchema = z.object({
   agreementId: z.string().min(1),
@@ -30,8 +30,11 @@ export async function POST(req: Request) {
     if (!ag) {
       return NextResponse.json({ error: "Không tìm thấy thỏa thuận." }, { status: 404 });
     }
-    if (!canViewRecord(user, ag)) {
-      return NextResponse.json({ error: "Không có quyền với thỏa thuận này." }, { status: 403 });
+    if (!canEditUnitRecord(user, ag)) {
+      return NextResponse.json(
+        { error: "Bạn không có quyền thêm cam kết vào thỏa thuận của đơn vị khác." },
+        { status: 403 }
+      );
     }
 
     const nowIso = new Date().toISOString();

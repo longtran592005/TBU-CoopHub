@@ -260,4 +260,18 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_evidences_activity ON evidences(activity_id);
     `,
   },
+  {
+    version: "005_private_evidence_files",
+    description: "Thêm bảng lưu trữ tệp minh chứng riêng tư (PDF/ảnh <= 5MB) không public URL",
+    sql: `
+      CREATE TABLE IF NOT EXISTS evidence_files (
+        evidence_id TEXT PRIMARY KEY REFERENCES evidences(id) ON DELETE CASCADE,
+        file_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        content BYTEA NOT NULL,
+        uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `,
+  },
 ];

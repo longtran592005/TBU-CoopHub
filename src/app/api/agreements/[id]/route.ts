@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { getRepository } from "@/lib/db/repository";
 import { getErrorPayload } from "@/lib/errors";
-import { canViewRecord } from "@/lib/rbac";
+import { canEditUnitRecord, canViewRecord } from "@/lib/rbac";
 import { canDeleteAgreement, canTransitionAgreement } from "@/lib/workflow";
 
 const patchSchema = z.object({
@@ -43,6 +43,13 @@ export async function PATCH(
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || "Yêu cầu không hợp lệ." },
         { status: 400 }
+      );
+    }
+
+    if (parsed.data.newFileName && !canEditUnitRecord(user, ag)) {
+      return NextResponse.json(
+        { error: "Bạn không có quyền tải phiên bản tệp lên thỏa thuận của đơn vị khác." },
+        { status: 403 }
       );
     }
 
@@ -108,8 +115,11 @@ export async function DELETE(
     if (!ag) {
       return NextResponse.json({ error: "Không tìm thấy thỏa thuận." }, { status: 404 });
     }
-    if (!canViewRecord(user, ag)) {
-      return NextResponse.json({ error: "Không có quyền." }, { status: 403 });
+    if (!canEditUnitRecord(user, ag)) {
+      return NextResponse.json(
+        { error: "Bạn không có quyền xóa bản nháp của đơn vị khác." },
+        { status: 403 }
+      );
     }
     const check = canDeleteAgreement(ag);
     if (!check.allowed) {

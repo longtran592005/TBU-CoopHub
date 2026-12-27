@@ -335,6 +335,11 @@ export function CoopHubClient() {
             <AgreementsView
               agreements={data.agreements}
               partners={data.partners}
+              commitments={data.commitments}
+              activities={data.activities}
+              evidences={data.evidences}
+              partnerScores={data.partnerScores}
+              currentPeriod={currentPeriod}
               units={data.units}
               currentUser={data.currentUser}
               pendingReminders={data.pendingReminders}
