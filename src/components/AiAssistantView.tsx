@@ -34,6 +34,8 @@ export function AiAssistantView({
   const [partnerId, setPartnerId] = useState(partners[0]?.id || "");
   const [extracting, setExtracting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [userConsent, setUserConsent] = useState(false);
+  const [lastResultIsMock, setLastResultIsMock] = useState<boolean | null>(null);
 
   async function handleExtract() {
     setExtracting(true);
@@ -41,7 +43,7 @@ export function AiAssistantView({
       const res = await fetch("/api/ai/extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: rawText }),
+        body: JSON.stringify({ text: rawText, userConsent }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -49,6 +51,7 @@ export function AiAssistantView({
         return;
       }
       setDraft(data.draft);
+      setLastResultIsMock(Boolean(data.draft?.isMock));
       onToast("Đã trích xuất nháp. Vui lòng đối chiếu và xác nhận trước khi lưu.");
     } finally {
       setExtracting(false);
@@ -95,9 +98,17 @@ export function AiAssistantView({
             Nội dung tệp tải lên luôn được xử lý như <strong className="text-[#0F2744]">dữ liệu</strong>, không phải lệnh. Kết quả chỉ lưu sau khi người dùng đối chiếu và xác nhận.
           </p>
         </div>
-        <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[#C9DDF4] bg-[#ECF3FB] px-3 py-1 text-xs font-medium text-[#1B5AA6]">
+        <span
+          className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
+            aiProvider === "gemini"
+              ? "border-[#BCE5D6] bg-[#E7F6F1] text-[#147257]"
+              : "border-[#F3DFBC] bg-[#FFF8EB] text-[#8A4F07]"
+          }`}
+        >
           <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-          Bộ kết nối: {aiProvider === "gemini" ? "Gemini Adapter" : "Mock nội bộ (không gửi tệp ra ngoài)"}
+          {aiProvider === "gemini"
+            ? "AI thật: Gemini (chỉ gửi khi bạn đồng ý)"
+            : "Đang giả lập cục bộ (không gửi dữ liệu ra ngoài)"}
         </span>
       </div>
 
@@ -124,9 +135,23 @@ export function AiAssistantView({
             placeholder="Dán nội dung trích xuất từ biên bản ghi nhớ (MOU/MOA)..."
             className="w-full rounded-xl border border-[#DCE6F2] bg-[#F8FBFF] p-3.5 text-sm leading-relaxed text-[#0F2744] focus:border-[#3B82C4] focus:bg-white focus:outline-none"
           />
+          <label className="flex items-start gap-2 rounded-xl border border-[#DCE6F2] bg-[#F7FAFE] p-3 text-xs text-[#3D5673]">
+            <input
+              type="checkbox"
+              checked={userConsent}
+              onChange={(e) => setUserConsent(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-[#B7CBE2] accent-[#16529A]"
+            />
+            <span>
+              Tôi đồng ý gửi nội dung này tới dịch vụ AI bên ngoài nếu máy chủ đã bật chế độ AI thật (Gemini). Nếu không tích, hệ thống luôn xử lý cục bộ.
+            </span>
+          </label>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-[#647C99]">
               Vai trò hiện tại: {currentUser.roleLabel}
+              {lastResultIsMock !== null
+                ? ` · Lần chạy vừa rồi: ${lastResultIsMock ? "Giả lập cục bộ" : "AI thật"}`
+                : ""}
             </p>
             <button
               type="button"
