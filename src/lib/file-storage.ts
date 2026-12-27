@@ -156,12 +156,51 @@ export function deletePrivateEvidenceFileMemory(evidenceId: string): void {
   getMemoryStore().delete(evidenceId);
 }
 
+/**
+ * Tạo nội dung PDF mẫu hợp lệ nhỏ (chỉ chứa chữ ASCII không dấu mô tả tài liệu DEMO)
+ * để mọi minh chứng mẫu DEMO đều có thể mở/tải xuống thật.
+ */
+function buildSampleDemoPdf(title: string): Buffer {
+  const safeText = title.replace(/[^\x20-\x7E]/g, " ").replace(/[()\\]/g, "").slice(0, 70);
+  const content = `BT /F1 12 Tf 40 740 Td (TBU CoopHub - Minh chung DEMO) Tj 0 -22 Td (${safeText}) Tj ET`;
+  const pdf = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+4 0 obj << /Length ${content.length} >> stream
+${content}
+endstream endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+xref
+0 6
+0000000000 65535 f 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+0
+%%EOF
+`;
+  return Buffer.from(pdf, "ascii");
+}
+
 export async function getPrivateEvidenceFile(
-  evidenceId: string
+  evidenceId: string,
+  fallbackFileName?: string
 ): Promise<StoredEvidenceFile | null> {
   const url = getDatabaseUrl();
   if (!url) {
-    return getMemoryStore().get(evidenceId) || null;
+    const existing = getMemoryStore().get(evidenceId);
+    if (existing) return existing;
+    if (fallbackFileName && evidenceId.startsWith("ev-")) {
+      const demoPdf = buildSampleDemoPdf(fallbackFileName);
+      return {
+        evidenceId,
+        fileName: fallbackFileName,
+        mimeType: "application/pdf",
+        sizeBytes: demoPdf.length,
+        data: demoPdf,
+      };
+    }
+    return null;
   }
 
   const pool = new Pool({ connectionString: url });
@@ -171,7 +210,19 @@ export async function getPrivateEvidenceFile(
       "SELECT evidence_id, file_name, mime_type, size_bytes, content FROM evidence_files WHERE evidence_id = $1 LIMIT 1",
       [evidenceId]
     );
-    if (res.rows.length === 0) return null;
+    if (res.rows.length === 0) {
+      if (fallbackFileName && evidenceId.startsWith("ev-")) {
+        const demoPdf = buildSampleDemoPdf(fallbackFileName);
+        return {
+          evidenceId,
+          fileName: fallbackFileName,
+          mimeType: "application/pdf",
+          sizeBytes: demoPdf.length,
+          data: demoPdf,
+        };
+      }
+      return null;
+    }
     const row = res.rows[0];
     return {
       evidenceId: String(row.evidence_id),

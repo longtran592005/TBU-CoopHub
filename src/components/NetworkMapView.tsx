@@ -64,7 +64,7 @@ export function NetworkMapView({ partners, agreements, units }: NetworkMapViewPr
           <select
             value={selectedCountry}
             onChange={(e) => setSelectedCountry(e.target.value)}
-            className="rounded-xl border border-[#DCE6F2] bg-[#F8FBFF] px-3 py-2 text-xs text-[#0E243E]"
+            className="w-full rounded-xl border border-[#DCE6F2] bg-[#F8FBFF] px-3 py-2 text-xs text-[#0E243E] sm:w-auto"
             aria-label="Lọc theo quốc gia"
           >
             <option value="ALL">Tất cả quốc gia</option>
@@ -77,7 +77,7 @@ export function NetworkMapView({ partners, agreements, units }: NetworkMapViewPr
           <select
             value={selectedUnitId}
             onChange={(e) => setSelectedUnitId(e.target.value)}
-            className="rounded-xl border border-[#DCE6F2] bg-[#F8FBFF] px-3 py-2 text-xs text-[#0E243E]"
+            className="w-full rounded-xl border border-[#DCE6F2] bg-[#F8FBFF] px-3 py-2 text-xs text-[#0E243E] sm:w-auto"
             aria-label="Lọc theo đơn vị"
           >
             <option value="ALL">Tất cả đơn vị</option>

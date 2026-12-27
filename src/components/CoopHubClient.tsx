@@ -266,6 +266,12 @@ export function CoopHubClient() {
 
   return (
     <div className="flex min-h-screen w-full overflow-x-clip bg-[#F4F8FC] text-[#0E243E]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-[#16529A] focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white"
+      >
+        Chuyển tới nội dung chính
+      </a>
       {/* Sidebar desktop — cố định luôn hiển thị khi cuộn trang */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden h-screen w-64 shrink-0 border-r border-[#DCE6F2] bg-white lg:block">
         {sidebarContent}
@@ -352,7 +358,7 @@ export function CoopHubClient() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 pb-28 sm:px-6">
+        <main id="main-content" className="mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 pb-28 sm:px-6">
           {activeTab === "dashboard" ? (
             <DashboardView
               partners={data.partners}

@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { RotateCcw, ScrollText, ClipboardList } from "lucide-react";
+import { Download, RotateCcw, ScrollText, ClipboardList } from "lucide-react";
 import { AuditLog, Unit, User } from "@/lib/types";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 interface AuditAndGuideViewProps {
   auditLogs: AuditLog[];
@@ -24,6 +25,7 @@ export function AuditAndGuideView({
   onToast,
 }: AuditAndGuideViewProps) {
   const [resetting, setResetting] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   async function handleResetDemo() {
     setResetting(true);
@@ -59,15 +61,24 @@ export function AuditAndGuideView({
             </p>
           </div>
           {currentUser.role === "ADMIN" ? (
-            <button
-              type="button"
-              onClick={handleResetDemo}
-              disabled={resetting}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#C9DDF4] bg-[#F2F7FD] px-4 py-2 text-xs font-semibold text-[#1B5AA6] transition hover:bg-[#E4EFFC] disabled:opacity-50"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              {resetting ? "Đang khôi phục..." : "Khôi phục dữ liệu DEMO"}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <a
+                href="/api/admin/backup"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE6F2] bg-white px-3.5 py-2 text-xs font-semibold text-[#16529A] hover:bg-[#F2F7FD]"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                Sao lưu JSON
+              </a>
+              <button
+                type="button"
+                onClick={() => setConfirmResetOpen(true)}
+                disabled={resetting}
+                className="inline-flex items-center gap-2 rounded-xl border border-[#C9DDF4] bg-[#F2F7FD] px-4 py-2 text-xs font-semibold text-[#1B5AA6] transition hover:bg-[#E4EFFC] disabled:opacity-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                {resetting ? "Đang khôi phục..." : "Khôi phục dữ liệu DEMO"}
+              </button>
+            </div>
           ) : (
             <span className="text-xs text-[#647C99]">
               Đăng nhập bằng tài khoản ADMIN để hiện nút khôi phục dữ liệu DEMO.
@@ -204,6 +215,18 @@ export function AuditAndGuideView({
           ))}
         </div>
       </section>
+      <ConfirmDialog
+        open={confirmResetOpen}
+        tone="danger"
+        title="Khôi phục dữ liệu DEMO?"
+        description="Toàn bộ thay đổi hiện tại sẽ được đưa về dữ liệu mẫu DEMO ban đầu. Bạn nên tải bản sao lưu JSON trước nếu cần giữ lại."
+        confirmLabel="Khôi phục ngay"
+        onCancel={() => setConfirmResetOpen(false)}
+        onConfirm={() => {
+          setConfirmResetOpen(false);
+          void handleResetDemo();
+        }}
+      />
     </div>
   );
 }

@@ -30,7 +30,7 @@ export async function GET(
       );
     }
 
-    const file = await getPrivateEvidenceFile(ev.id);
+    const file = await getPrivateEvidenceFile(ev.id, ev.isDemo ? ev.fileName : undefined);
     if (!file) {
       return NextResponse.json(
         { error: "Bản ghi minh chứng mẫu này chưa có tệp nhị phân đính kèm." },
