@@ -1,6 +1,11 @@
 import { Pool, PoolClient } from "@neondatabase/serverless";
 import { createDemoStore, getDemoUserPasswordFromEnv } from "../demo-data";
 import { ConflictError, DatabaseError, ForbiddenError, ValidationError } from "../errors";
+import {
+  deletePrivateEvidenceFileMemory,
+  savePrivateEvidenceFileMemory,
+  StoredEvidenceFile,
+} from "../file-storage";
 import { getQuarterFromDate } from "../format";
 import { hashPassword } from "../password";
 import { computePartnerScoreFromChain, validateWeights } from "../scoring";
@@ -60,6 +65,12 @@ export interface CoopHubRepository {
   createCommitment(commitment: Commitment, log: AuditLog): Promise<Commitment>;
   createActivity(activity: Activity, log: AuditLog): Promise<Activity>;
   createEvidence(evidence: Evidence, log: AuditLog): Promise<Evidence>;
+  createEvidenceWithFile(
+    evidence: Evidence,
+    file: StoredEvidenceFile,
+    log: AuditLog,
+    persistFileOverride?: (file: StoredEvidenceFile) => Promise<void>
+  ): Promise<Evidence>;
   verifyEvidenceWithSoD(params: {
     evidenceId: string;
     expectedRowVersion: number;
@@ -847,6 +858,45 @@ class NeonRelationalRepository implements CoopHubRepository {
     });
   }
 
+  async createEvidenceWithFile(
+    evidence: Evidence,
+    file: StoredEvidenceFile,
+    log: AuditLog
+  ): Promise<Evidence> {
+    await this.ensureMigratedAndSeeded();
+    const state = await this.listAllState();
+    const act = state.activities.find((a) => a.id === evidence.activityId);
+    if (!act) throw new ValidationError("Không tìm thấy hoạt động liên kết.");
+    const per = findPeriodForDate(state.periods, act.activityDate);
+    if (per?.isLocked) {
+      throw new ConflictError(`Kỳ "${per.name}" đã chốt, không thể tải thêm minh chứng.`);
+    }
+    return withTransaction(async (client) => {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS evidence_files (
+          evidence_id TEXT PRIMARY KEY REFERENCES evidences(id) ON DELETE CASCADE,
+          file_name TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL,
+          content BYTEA NOT NULL,
+          uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await client.query(
+        `INSERT INTO evidences (id, activity_id, commitment_id, agreement_id, partner_id, unit_id, title, file_name, contributed_value, uploaded_by_user_id, uploaded_by_name, uploaded_at, verified, row_version, is_demo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,FALSE,1,$13)`,
+        [evidence.id, evidence.activityId, evidence.commitmentId, evidence.agreementId, evidence.partnerId, evidence.unitId, evidence.title, evidence.fileName, evidence.contributedValue, evidence.uploadedByUserId, evidence.uploadedByName, evidence.uploadedAt, evidence.isDemo]
+      );
+      await client.query(
+        `INSERT INTO evidence_files (evidence_id, file_name, mime_type, size_bytes, content)
+         VALUES ($1,$2,$3,$4,$5)`,
+        [file.evidenceId, file.fileName, file.mimeType, file.sizeBytes, file.data]
+      );
+      await insertAuditLogTx(client, log);
+      return evidence;
+    });
+  }
+
   async verifyEvidenceWithSoD(params: {
     evidenceId: string;
     expectedRowVersion: number;
@@ -1278,6 +1328,36 @@ export class MemoryRelationalRepository implements CoopHubRepository {
     this.store.evidences.unshift(evidence);
     this.store.auditLogs.unshift(log);
     return evidence;
+  }
+
+  async createEvidenceWithFile(
+    evidence: Evidence,
+    file: StoredEvidenceFile,
+    log: AuditLog,
+    persistFileOverride?: (file: StoredEvidenceFile) => Promise<void>
+  ): Promise<Evidence> {
+    const act = this.store.activities.find((a) => a.id === evidence.activityId);
+    if (!act) throw new ValidationError("Không tìm thấy hoạt động liên kết.");
+    const per = findPeriodForDate(this.store.periods, act.activityDate);
+    if (per?.isLocked) {
+      throw new ConflictError(`Kỳ "${per.name}" đã chốt, không thể thêm minh chứng.`);
+    }
+
+    // Lưu tệp trước; nếu lỗi -> KHÔNG chèn bản ghi minh chứng hay nhật ký (không để lại bản ghi mồ côi)
+    if (persistFileOverride) {
+      await persistFileOverride(file);
+    } else {
+      savePrivateEvidenceFileMemory(file);
+    }
+
+    try {
+      this.store.evidences.unshift(evidence);
+      this.store.auditLogs.unshift(log);
+      return evidence;
+    } catch (err) {
+      deletePrivateEvidenceFileMemory(file.evidenceId);
+      throw err;
+    }
   }
 
   async verifyEvidenceWithSoD(params: {

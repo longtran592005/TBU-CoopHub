@@ -1,7 +1,7 @@
 import { Pool } from "@neondatabase/serverless";
 import { DatabaseError, ValidationError } from "./errors";
 
-export const MAX_EVIDENCE_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_EVIDENCE_FILE_BYTES = 4 * 1024 * 1024; // 4 MB (phù hợp giới hạn request body của Vercel)
 
 export const ALLOWED_EVIDENCE_MIME_TYPES = new Set([
   "application/pdf",
@@ -36,25 +36,97 @@ function getMemoryStore(): Map<string, StoredEvidenceFile> {
   return globalThis.__tbuPrivateFileMemory;
 }
 
+/**
+ * Kiểm tra chữ ký đầu tệp (magic bytes) để không chỉ tin MIME type do client gửi.
+ */
+export function detectFileTypeByMagicBytes(data: Buffer): string | null {
+  if (!data || data.length < 4) return null;
+
+  // PDF: %PDF-
+  if (
+    data.length >= 5 &&
+    data[0] === 0x25 &&
+    data[1] === 0x50 &&
+    data[2] === 0x44 &&
+    data[3] === 0x46 &&
+    data[4] === 0x2d
+  ) {
+    return "application/pdf";
+  }
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    data.length >= 8 &&
+    data[0] === 0x89 &&
+    data[1] === 0x50 &&
+    data[2] === 0x4e &&
+    data[3] === 0x47 &&
+    data[4] === 0x0d &&
+    data[5] === 0x0a &&
+    data[6] === 0x1a &&
+    data[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+
+  // JPEG: FF D8 FF
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
+    return "image/jpeg";
+  }
+
+  // WEBP: RIFF....WEBP
+  if (
+    data.length >= 12 &&
+    data[0] === 0x52 &&
+    data[1] === 0x49 &&
+    data[2] === 0x46 &&
+    data[3] === 0x46 &&
+    data[8] === 0x57 &&
+    data[9] === 0x45 &&
+    data[10] === 0x42 &&
+    data[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+
+  return null;
+}
+
 export function validateEvidenceFile(file: {
   name: string;
   type: string;
   size: number;
-}): void {
+  data?: Buffer;
+}): string {
   if (!file.name || file.name.trim().length === 0) {
     throw new ValidationError("Tệp minh chứng thiếu tên tệp.");
-  }
-  if (!ALLOWED_EVIDENCE_MIME_TYPES.has(file.type)) {
-    throw new ValidationError(
-      "Chỉ chấp nhận tệp PDF hoặc ảnh (PNG, JPEG, WEBP)."
-    );
   }
   if (file.size <= 0) {
     throw new ValidationError("Tệp minh chứng đang rỗng.");
   }
   if (file.size > MAX_EVIDENCE_FILE_BYTES) {
-    throw new ValidationError("Dung lượng tệp vượt quá giới hạn tối đa 5 MB.");
+    throw new ValidationError("Dung lượng tệp vượt quá giới hạn tối đa 4 MB.");
   }
+  if (!ALLOWED_EVIDENCE_MIME_TYPES.has(file.type)) {
+    throw new ValidationError("Chỉ chấp nhận tệp PDF hoặc ảnh (PNG, JPEG, WEBP).");
+  }
+
+  if (file.data) {
+    const detected = detectFileTypeByMagicBytes(file.data);
+    if (!detected) {
+      throw new ValidationError(
+        "Nội dung đầu tệp không khớp định dạng PDF, PNG, JPEG hoặc WEBP hợp lệ."
+      );
+    }
+    if (detected !== file.type) {
+      throw new ValidationError(
+        "Định dạng thực tế của tệp không khớp với loại tệp (MIME) đã khai báo."
+      );
+    }
+    return detected;
+  }
+
+  return file.type;
 }
 
 export function sanitizeFileName(raw: string): string {
@@ -76,33 +148,12 @@ async function ensureFileTable(pool: Pool): Promise<void> {
   globalThis.__tbuFileTableReady = true;
 }
 
-export async function savePrivateEvidenceFile(file: StoredEvidenceFile): Promise<void> {
-  const url = getDatabaseUrl();
-  if (!url) {
-    getMemoryStore().set(file.evidenceId, file);
-    return;
-  }
+export function savePrivateEvidenceFileMemory(file: StoredEvidenceFile): void {
+  getMemoryStore().set(file.evidenceId, file);
+}
 
-  const pool = new Pool({ connectionString: url });
-  try {
-    await ensureFileTable(pool);
-    await pool.query(
-      `INSERT INTO evidence_files (evidence_id, file_name, mime_type, size_bytes, content)
-       VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (evidence_id) DO UPDATE
-       SET file_name = EXCLUDED.file_name,
-           mime_type = EXCLUDED.mime_type,
-           size_bytes = EXCLUDED.size_bytes,
-           content = EXCLUDED.content,
-           uploaded_at = NOW()`,
-      [file.evidenceId, file.fileName, file.mimeType, file.sizeBytes, file.data]
-    );
-  } catch (err) {
-    console.error("[TBU CoopHub] Lỗi lưu tệp minh chứng riêng tư:", err);
-    throw new DatabaseError("Không thể lưu tệp minh chứng lên kho lưu trữ riêng tư.");
-  } finally {
-    await pool.end();
-  }
+export function deletePrivateEvidenceFileMemory(evidenceId: string): void {
+  getMemoryStore().delete(evidenceId);
 }
 
 export async function getPrivateEvidenceFile(

@@ -3,7 +3,7 @@ import { requireAuth } from "@/lib/auth";
 import { getRepository } from "@/lib/db/repository";
 import { getErrorPayload } from "@/lib/errors";
 import { getPrivateEvidenceFile } from "@/lib/file-storage";
-import { canViewRecord } from "@/lib/rbac";
+import { canDownloadEvidenceFile } from "@/lib/rbac";
 
 export async function GET(
   _req: Request,
@@ -20,9 +20,12 @@ export async function GET(
     }
 
     const parentAg = store.agreements.find((a) => a.id === ev.agreementId);
-    if (!parentAg || !canViewRecord(user, parentAg)) {
+    if (!parentAg || !canDownloadEvidenceFile(user, parentAg)) {
       return NextResponse.json(
-        { error: "Bạn không có quyền tải tệp minh chứng này." },
+        {
+          error:
+            "Chỉ đơn vị chủ trì, Phòng KHCN & HTPT, Ban Giám hiệu hoặc Admin mới được tải tệp minh chứng này.",
+        },
         { status: 403 }
       );
     }

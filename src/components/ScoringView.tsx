@@ -70,7 +70,7 @@ export function ScoringView({
   // Form tải minh chứng mới
   const [evActivityId, setEvActivityId] = useState<string>(activities[0]?.id || "");
   const [evTitle, setEvTitle] = useState("");
-  const [evFileName, setEvFileName] = useState("");
+  const [evFile, setEvFile] = useState<File | null>(null);
   const [evValue, setEvValue] = useState("1");
 
   const weightSum =
@@ -149,15 +149,19 @@ export function ScoringView({
 
   async function handleUploadEvidence(e: React.FormEvent) {
     e.preventDefault();
+    if (!evFile) {
+      onToast("Vui lòng chọn tệp PDF hoặc ảnh (tối đa 4 MB).", "error");
+      return;
+    }
+    const formData = new FormData();
+    formData.append("activityId", evActivityId || activities[0]?.id || "");
+    formData.append("title", evTitle);
+    formData.append("contributedValue", evValue);
+    formData.append("file", evFile);
+
     const res = await fetch("/api/evidences", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        activityId: evActivityId || activities[0]?.id,
-        title: evTitle,
-        fileName: evFileName || "minh_chung_demo.pdf",
-        contributedValue: Number(evValue) || 0,
-      }),
+      body: formData,
     });
     const data = await res.json();
     if (!res.ok) {
@@ -165,7 +169,7 @@ export function ScoringView({
       return;
     }
     setEvTitle("");
-    setEvFileName("");
+    setEvFile(null);
     onToast("Đã tải minh chứng (chờ người khác xác nhận).");
     await onRefresh();
   }
@@ -536,10 +540,11 @@ export function ScoringView({
               className="rounded-lg border border-[#DCE6F2] bg-white px-2.5 py-2"
             />
             <input
-              value={evFileName}
-              onChange={(e) => setEvFileName(e.target.value)}
-              placeholder="Tên tệp (vd: QD_2026.pdf)"
-              className="rounded-lg border border-[#DCE6F2] bg-white px-2.5 py-2"
+              type="file"
+              required
+              accept="application/pdf,image/png,image/jpeg,image/webp"
+              onChange={(e) => setEvFile(e.target.files?.[0] || null)}
+              className="rounded-lg border border-[#DCE6F2] bg-white px-2 py-1.5 text-[11px]"
             />
             <input
               type="number"

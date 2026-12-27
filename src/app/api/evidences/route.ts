@@ -3,19 +3,8 @@ import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import { getRepository } from "@/lib/db/repository";
 import { getErrorPayload } from "@/lib/errors";
-import {
-  sanitizeFileName,
-  savePrivateEvidenceFile,
-  validateEvidenceFile,
-} from "@/lib/file-storage";
+import { sanitizeFileName, validateEvidenceFile } from "@/lib/file-storage";
 import { canEditUnitRecord } from "@/lib/rbac";
-
-const createEvidenceSchema = z.object({
-  activityId: z.string().min(1),
-  title: z.string().min(3).max(200),
-  fileName: z.string().min(1).max(180),
-  contributedValue: z.number().min(0),
-});
 
 const verifyEvidenceSchema = z.object({
   evidenceId: z.string().min(1),
@@ -28,60 +17,47 @@ export async function POST(req: Request) {
     const user = await requireAuth();
     const contentType = req.headers.get("content-type") || "";
 
-    let activityId = "";
-    let title = "";
-    let fileName = "";
-    let contributedValue = 0;
-    let uploadedFile: { name: string; type: string; size: number; data: Buffer } | null = null;
-
-    if (contentType.includes("multipart/form-data")) {
-      const formData = await req.formData();
-      activityId = String(formData.get("activityId") || "").trim();
-      title = String(formData.get("title") || "").trim();
-      contributedValue = Number(formData.get("contributedValue") ?? 0);
-      const rawFile = formData.get("file");
-
-      if (!activityId || title.length < 3 || !Number.isFinite(contributedValue) || contributedValue < 0) {
-        return NextResponse.json(
-          { error: "Thiếu thông tin hoạt động, tiêu đề minh chứng hoặc giá trị đóng góp." },
-          { status: 400 }
-        );
-      }
-
-      if (rawFile && typeof rawFile !== "string") {
-        validateEvidenceFile({
-          name: rawFile.name,
-          type: rawFile.type,
-          size: rawFile.size,
-        });
-        const arrayBuf = await rawFile.arrayBuffer();
-        uploadedFile = {
-          name: sanitizeFileName(rawFile.name),
-          type: rawFile.type,
-          size: rawFile.size,
-          data: Buffer.from(arrayBuf),
-        };
-        fileName = uploadedFile.name;
-      } else {
-        return NextResponse.json(
-          { error: "Vui lòng chọn tệp minh chứng (PDF, PNG, JPEG hoặc WEBP, tối đa 5 MB)." },
-          { status: 400 }
-        );
-      }
-    } else {
-      const json = await req.json().catch(() => null);
-      const parsed = createEvidenceSchema.safeParse(json);
-      if (!parsed.success) {
-        return NextResponse.json(
-          { error: parsed.error.issues[0]?.message || "Dữ liệu minh chứng chưa hợp lệ." },
-          { status: 400 }
-        );
-      }
-      activityId = parsed.data.activityId;
-      title = parsed.data.title.trim();
-      fileName = sanitizeFileName(parsed.data.fileName.trim());
-      contributedValue = parsed.data.contributedValue;
+    // BẮT BUỘC tải tệp qua multipart/form-data; đã bỏ đường tạo minh chứng bằng JSON
+    if (!contentType.includes("multipart/form-data")) {
+      return NextResponse.json(
+        {
+          error:
+            "Bắt buộc tải kèm tệp minh chứng qua multipart/form-data (PDF, PNG, JPEG hoặc WEBP, tối đa 4 MB). Không hỗ trợ tạo minh chứng chỉ bằng JSON.",
+          code: "FILE_REQUIRED",
+        },
+        { status: 415 }
+      );
     }
+
+    const formData = await req.formData();
+    const activityId = String(formData.get("activityId") || "").trim();
+    const title = String(formData.get("title") || "").trim();
+    const contributedValue = Number(formData.get("contributedValue") ?? 0);
+    const rawFile = formData.get("file");
+
+    if (!activityId || title.length < 3 || !Number.isFinite(contributedValue) || contributedValue < 0) {
+      return NextResponse.json(
+        { error: "Thiếu thông tin hoạt động, tiêu đề minh chứng hoặc giá trị đóng góp." },
+        { status: 400 }
+      );
+    }
+
+    if (!rawFile || typeof rawFile === "string") {
+      return NextResponse.json(
+        { error: "Bắt buộc chọn tệp minh chứng (PDF, PNG, JPEG hoặc WEBP, tối đa 4 MB)." },
+        { status: 400 }
+      );
+    }
+
+    const arrayBuf = await rawFile.arrayBuffer();
+    const fileBuffer = Buffer.from(arrayBuf);
+    const detectedMimeType = validateEvidenceFile({
+      name: rawFile.name,
+      type: rawFile.type,
+      size: fileBuffer.length,
+      data: fileBuffer,
+    });
+    const safeFileName = sanitizeFileName(rawFile.name);
 
     const repo = getRepository();
     const store = await repo.listAllState();
@@ -105,7 +81,7 @@ export async function POST(req: Request) {
       partnerId: act.partnerId,
       unitId: act.unitId,
       title,
-      fileName,
+      fileName: safeFileName,
       contributedValue,
       uploadedByUserId: user.id,
       uploadedByName: user.fullName,
@@ -115,28 +91,28 @@ export async function POST(req: Request) {
       isDemo: true,
     };
 
-    const created = await repo.createEvidence(evidence, {
-      id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      actorId: user.id,
-      actorName: user.fullName,
-      actorRole: user.role,
-      actorUnitId: user.unitId,
-      action: "UPLOAD_EVIDENCE",
-      entityType: "EVIDENCE",
-      entityId: evidence.id,
-      summary: `Tải minh chứng "${evidence.title}" (${evidence.fileName}, chờ xác nhận).`,
-      createdAt: nowIso,
-    });
-
-    if (uploadedFile) {
-      await savePrivateEvidenceFile({
-        evidenceId: created.id,
-        fileName: uploadedFile.name,
-        mimeType: uploadedFile.type,
-        sizeBytes: uploadedFile.size,
-        data: uploadedFile.data,
-      });
-    }
+    const created = await repo.createEvidenceWithFile(
+      evidence,
+      {
+        evidenceId,
+        fileName: safeFileName,
+        mimeType: detectedMimeType,
+        sizeBytes: fileBuffer.length,
+        data: fileBuffer,
+      },
+      {
+        id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        actorId: user.id,
+        actorName: user.fullName,
+        actorRole: user.role,
+        actorUnitId: user.unitId,
+        action: "UPLOAD_EVIDENCE",
+        entityType: "EVIDENCE",
+        entityId: evidence.id,
+        summary: `Tải minh chứng "${evidence.title}" (${evidence.fileName}, chờ xác nhận).`,
+        createdAt: nowIso,
+      }
+    );
 
     return NextResponse.json({ evidence: created }, { status: 201 });
   } catch (err) {

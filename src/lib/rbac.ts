@@ -33,6 +33,19 @@ export function canEditUnitRecord(
   return user.unitId === record.unitId;
 }
 
+/**
+ * Chỉ đơn vị chủ trì, HTPT, BGH hoặc Admin mới được tải tệp minh chứng riêng tư.
+ */
+export function canDownloadEvidenceFile(
+  user: User,
+  record: Pick<AccessControlledRecord, "unitId">
+): boolean {
+  if (user.role === "ADMIN" || user.role === "BGH" || user.role === "HTPT") {
+    return true;
+  }
+  return user.unitId === record.unitId;
+}
+
 export function canConfigureWeights(user: User): boolean {
   return user.role === "ADMIN" || user.role === "HTPT" || user.role === "BGH";
 }
