@@ -156,6 +156,95 @@ export function deletePrivateEvidenceFileMemory(evidenceId: string): void {
   getMemoryStore().delete(evidenceId);
 }
 
+export async function listAllPrivateEvidenceFiles(): Promise<
+  Array<{
+    evidenceId: string;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    contentBase64: string;
+  }>
+> {
+  const url = getDatabaseUrl();
+  if (!url) {
+    return Array.from(getMemoryStore().values()).map((f) => ({
+      evidenceId: f.evidenceId,
+      fileName: f.fileName,
+      mimeType: f.mimeType,
+      sizeBytes: f.sizeBytes,
+      contentBase64: f.data.toString("base64"),
+    }));
+  }
+
+  const pool = new Pool({ connectionString: url });
+  try {
+    await ensureFileTable(pool);
+    const res = await pool.query(
+      "SELECT evidence_id, file_name, mime_type, size_bytes, content FROM evidence_files ORDER BY evidence_id ASC"
+    );
+    return res.rows.map((row) => {
+      const buf = Buffer.from(row.content);
+      return {
+        evidenceId: String(row.evidence_id),
+        fileName: String(row.file_name),
+        mimeType: String(row.mime_type),
+        sizeBytes: Number(row.size_bytes),
+        contentBase64: buf.toString("base64"),
+      };
+    });
+  } finally {
+    await pool.end();
+  }
+}
+
+export async function restorePrivateEvidenceFiles(
+  files: Array<{
+    evidenceId: string;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    contentBase64: string;
+  }>
+): Promise<number> {
+  const url = getDatabaseUrl();
+  if (!url) {
+    const store = getMemoryStore();
+    for (const f of files) {
+      store.set(f.evidenceId, {
+        evidenceId: f.evidenceId,
+        fileName: f.fileName,
+        mimeType: f.mimeType,
+        sizeBytes: f.sizeBytes,
+        data: Buffer.from(f.contentBase64, "base64"),
+      });
+    }
+    return files.length;
+  }
+
+  const pool = new Pool({ connectionString: url });
+  try {
+    await ensureFileTable(pool);
+    let count = 0;
+    for (const f of files) {
+      const buf = Buffer.from(f.contentBase64, "base64");
+      await pool.query(
+        `INSERT INTO evidence_files (evidence_id, file_name, mime_type, size_bytes, content)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (evidence_id) DO UPDATE SET
+           file_name = EXCLUDED.file_name,
+           mime_type = EXCLUDED.mime_type,
+           size_bytes = EXCLUDED.size_bytes,
+           content = EXCLUDED.content`,
+        [f.evidenceId, f.fileName, f.mimeType, buf.length, buf]
+      );
+      count++;
+    }
+    return count;
+  } finally {
+    await pool.end();
+  }
+}
+
 /**
  * Tạo nội dung PDF mẫu hợp lệ nhỏ (chỉ chứa chữ ASCII không dấu mô tả tài liệu DEMO)
  * để mọi minh chứng mẫu DEMO đều có thể mở/tải xuống thật.
