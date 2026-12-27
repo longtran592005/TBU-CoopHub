@@ -63,7 +63,7 @@ export function FloatingAiChat({ roleLabel }: { roleLabel: string }) {
   }
 
   return (
-    <div className="fixed right-5 bottom-5 z-40">
+    <div className="fixed right-4 bottom-4 z-40">
       {open ? (
         <div
           className="flex h-[460px] w-[340px] max-w-[calc(100vw-2.5rem)] flex-col overflow-hidden rounded-2xl border border-[#DCE6F2] bg-white shadow-[0_20px_50px_-18px_rgba(15,39,68,0.28)]"
@@ -165,7 +165,7 @@ export function FloatingAiChat({ roleLabel }: { roleLabel: string }) {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="flex items-center gap-2 rounded-full bg-[#1B5AA6] px-4 py-3 text-sm font-medium text-white shadow-[0_12px_28px_-8px_rgba(27,90,166,0.55)] transition hover:bg-[#154988]"
+          className="flex items-center gap-1.5 rounded-full bg-[#16529A] px-3.5 py-2.5 text-xs font-semibold text-white shadow-[0_10px_24px_-8px_rgba(22,82,154,0.55)] transition hover:bg-[#124380]"
         >
           <MessageSquareText className="h-4 w-4" aria-hidden="true" />
           <span>Hỏi AI</span>

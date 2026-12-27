@@ -1,6 +1,7 @@
--- Schema PostgreSQL quan hệ chuẩn cho TBU CoopHub (Neon Postgres sin1 / Vercel Postgres / Supabase)
--- Ý tưởng cốt lõi: đo chuỗi Cam kết -> Hoạt động -> Kết quả -> Tác động
--- Thay thế hoàn toàn kiểu lưu 1 ô JSON (coophub_state) cũ.
+-- Schema PostgreSQL quan hệ chuẩn cho TBU CoopHub (Neon Postgres sin1)
+-- Chuỗi dữ liệu liên kết thật:
+--   agreements -> commitments -> activities -> evidences -> rubric_evaluations (OUTCOME / IMPACT)
+-- Kỳ đánh giá 12 tháng (4 quý); hỗ trợ chốt kỳ lưu bản chụp (period_snapshots).
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version TEXT PRIMARY KEY,
@@ -84,24 +85,59 @@ CREATE TABLE IF NOT EXISTS reminders (
   UNIQUE (agreement_id, threshold_days)
 );
 
+-- 1. Cam kết (liên kết agreement_id)
 CREATE TABLE IF NOT EXISTS commitments (
   id TEXT PRIMARY KEY,
   agreement_id TEXT NOT NULL REFERENCES agreements(id) ON DELETE CASCADE,
   partner_id TEXT NOT NULL REFERENCES partners(id),
   unit_id TEXT NOT NULL REFERENCES units(id),
   title TEXT NOT NULL,
-  stage TEXT NOT NULL CHECK (stage IN ('CAM_KET', 'HOAT_DONG', 'KET_QUA', 'TAC_DONG')),
-  target_value NUMERIC NOT NULL,
-  achieved_value NUMERIC,
+  target_value NUMERIC NOT NULL CHECK (target_value > 0),
   unit_label TEXT NOT NULL,
-  evidence_note TEXT NOT NULL DEFAULT '',
-  verified BOOLEAN NOT NULL DEFAULT FALSE,
-  verified_by TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   row_version INTEGER NOT NULL DEFAULT 1,
   is_demo BOOLEAN NOT NULL DEFAULT TRUE
 );
 
+-- 2. Hoạt động triển khai (liên kết commitment_id, ngày hoạt động quyết định kỳ & quý)
+CREATE TABLE IF NOT EXISTS activities (
+  id TEXT PRIMARY KEY,
+  commitment_id TEXT NOT NULL REFERENCES commitments(id) ON DELETE CASCADE,
+  agreement_id TEXT NOT NULL REFERENCES agreements(id) ON DELETE CASCADE,
+  partner_id TEXT NOT NULL REFERENCES partners(id),
+  unit_id TEXT NOT NULL REFERENCES units(id),
+  title TEXT NOT NULL,
+  activity_date DATE NOT NULL,
+  quarter INTEGER NOT NULL CHECK (quarter BETWEEN 1 AND 4),
+  created_by_user_id TEXT NOT NULL REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  is_demo BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+-- 3. Minh chứng (liên kết activity_id; người tải KHÔNG được tự xác nhận)
+CREATE TABLE IF NOT EXISTS evidences (
+  id TEXT PRIMARY KEY,
+  activity_id TEXT NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+  commitment_id TEXT NOT NULL REFERENCES commitments(id) ON DELETE CASCADE,
+  agreement_id TEXT NOT NULL REFERENCES agreements(id) ON DELETE CASCADE,
+  partner_id TEXT NOT NULL REFERENCES partners(id),
+  unit_id TEXT NOT NULL REFERENCES units(id),
+  title TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  contributed_value NUMERIC NOT NULL CHECK (contributed_value >= 0),
+  uploaded_by_user_id TEXT NOT NULL REFERENCES users(id),
+  uploaded_by_name TEXT NOT NULL,
+  uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  verified BOOLEAN NOT NULL DEFAULT FALSE,
+  verified_by_user_id TEXT REFERENCES users(id),
+  verified_by_name TEXT,
+  verified_at TIMESTAMPTZ,
+  row_version INTEGER NOT NULL DEFAULT 1,
+  is_demo BOOLEAN NOT NULL DEFAULT TRUE,
+  CHECK (verified = FALSE OR verified_by_user_id IS NULL OR verified_by_user_id <> uploaded_by_user_id)
+);
+
+-- Kỳ đánh giá 12 tháng, 4 quý (có hỗ trợ chốt kỳ)
 CREATE TABLE IF NOT EXISTS evaluation_periods (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -112,7 +148,28 @@ CREATE TABLE IF NOT EXISTS evaluation_periods (
   weight_impact INTEGER NOT NULL,
   weight_continuity INTEGER NOT NULL,
   is_current BOOLEAN NOT NULL DEFAULT FALSE,
+  is_locked BOOLEAN NOT NULL DEFAULT FALSE,
+  locked_at TIMESTAMPTZ,
+  locked_by TEXT,
+  weights_note TEXT NOT NULL DEFAULT 'Đề xuất, chờ chuyên gia xác nhận',
   CHECK (weight_execution + weight_output + weight_impact + weight_continuity = 100)
+);
+
+-- 4. Đánh giá Đầu ra (OUTCOME) & Tác động (IMPACT) — thang 0/40/70/100, bắt buộc minh chứng & lý do
+CREATE TABLE IF NOT EXISTS rubric_evaluations (
+  id TEXT PRIMARY KEY,
+  period_id TEXT NOT NULL REFERENCES evaluation_periods(id) ON DELETE CASCADE,
+  partner_id TEXT NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+  unit_id TEXT NOT NULL REFERENCES units(id),
+  dimension TEXT NOT NULL CHECK (dimension IN ('OUTCOME', 'IMPACT')),
+  level INTEGER NOT NULL CHECK (level IN (0, 40, 70, 100)),
+  reason TEXT NOT NULL CHECK (LENGTH(TRIM(reason)) > 0),
+  evidence_ids JSONB NOT NULL,
+  scored_by_user_id TEXT NOT NULL REFERENCES users(id),
+  scored_by_name TEXT NOT NULL,
+  scored_by_unit_id TEXT NOT NULL REFERENCES units(id),
+  scored_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (period_id, partner_id, dimension)
 );
 
 CREATE TABLE IF NOT EXISTS partner_scores (
@@ -127,9 +184,22 @@ CREATE TABLE IF NOT EXISTS partner_scores (
   total_score NUMERIC,
   classification TEXT NOT NULL CHECK (classification IN ('HIEU_QUA', 'CAN_THUC_DAY', 'KEM_HIEU_QUA', 'CHUA_DU_CO_SO')),
   classification_label TEXT NOT NULL,
+  is_provisional BOOLEAN NOT NULL DEFAULT FALSE,
+  quarters_evaluated INTEGER NOT NULL DEFAULT 0,
+  active_quarters INTEGER NOT NULL DEFAULT 0,
   rationale JSONB NOT NULL DEFAULT '[]'::jsonb,
   computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (period_id, partner_id)
+);
+
+-- Bản chụp bất biến khi chốt kỳ (điểm, công thức, trọng số, danh sách minh chứng)
+CREATE TABLE IF NOT EXISTS period_snapshots (
+  period_id TEXT PRIMARY KEY REFERENCES evaluation_periods(id) ON DELETE CASCADE,
+  locked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  locked_by TEXT NOT NULL,
+  weights JSONB NOT NULL,
+  formula_version TEXT NOT NULL,
+  scores JSONB NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS audit_logs (
@@ -159,9 +229,12 @@ CREATE TABLE IF NOT EXISTS login_rate_limits (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Indexes phục vụ phân quyền RBAC và truy vấn nhanh
 CREATE INDEX IF NOT EXISTS idx_partners_unit_access ON partners(unit_id, access_level);
 CREATE INDEX IF NOT EXISTS idx_agreements_unit_access ON agreements(unit_id, access_level);
 CREATE INDEX IF NOT EXISTS idx_agreements_status_expiry ON agreements(status, expiry_date);
 CREATE INDEX IF NOT EXISTS idx_commitments_agreement ON commitments(agreement_id);
+CREATE INDEX IF NOT EXISTS idx_activities_commitment ON activities(commitment_id);
+CREATE INDEX IF NOT EXISTS idx_activities_date ON activities(activity_date);
+CREATE INDEX IF NOT EXISTS idx_evidences_activity ON evidences(activity_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_login_rate_limits_locked ON login_rate_limits(locked_until);

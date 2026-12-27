@@ -31,6 +31,8 @@ export type ScoreClassification =
   | "KEM_HIEU_QUA"
   | "CHUA_DU_CO_SO";
 
+export type RubricLevel = 0 | 40 | 70 | 100;
+
 export interface MajorInfo {
   code: string;
   name: string;
@@ -111,22 +113,81 @@ export interface ReminderLog {
   message: string;
 }
 
+/**
+ * 1. Cam kết (liên kết agreement_id)
+ */
 export interface Commitment {
   id: string;
   agreementId: string;
   partnerId: string;
   unitId: string;
   title: string;
-  stage: CommitmentStage;
   targetValue: number;
-  achievedValue: number | null;
   unitLabel: string;
-  evidenceNote: string;
-  verified: boolean;
-  verifiedBy?: string;
   updatedAt: string;
   rowVersion: number;
   isDemo: boolean;
+}
+
+/**
+ * 2. Hoạt động (liên kết commitment_id)
+ */
+export interface Activity {
+  id: string;
+  commitmentId: string;
+  agreementId: string;
+  partnerId: string;
+  unitId: string;
+  title: string;
+  activityDate: string; // YYYY-MM-DD — quyết định minh chứng thuộc kỳ nào
+  quarter: 1 | 2 | 3 | 4;
+  createdByUserId: string;
+  createdAt: string;
+  isDemo: boolean;
+}
+
+/**
+ * 3. Minh chứng (liên kết activity_id)
+ * Ràng buộc: người tải (uploadedByUserId) KHÔNG được tự xác nhận.
+ */
+export interface Evidence {
+  id: string;
+  activityId: string;
+  commitmentId: string;
+  agreementId: string;
+  partnerId: string;
+  unitId: string;
+  title: string;
+  fileName: string;
+  contributedValue: number; // Giá trị đóng góp cho chỉ tiêu của cam kết cha
+  uploadedByUserId: string;
+  uploadedByName: string;
+  uploadedAt: string;
+  verified: boolean;
+  verifiedByUserId?: string;
+  verifiedByName?: string;
+  verifiedAt?: string;
+  rowVersion: number;
+  isDemo: boolean;
+}
+
+/**
+ * 4. Đánh giá Đầu ra (Outcomes) — chấm theo mức hoàn thiện sản phẩm, KHÔNG theo % chỉ tiêu
+ * 5. Đánh giá Tác động (Impacts) — xét thay đổi cho người học, giảng viên, Nhà trường
+ */
+export interface RubricEvaluation {
+  id: string;
+  periodId: string;
+  partnerId: string;
+  unitId: string;
+  dimension: "OUTCOME" | "IMPACT";
+  level: RubricLevel;
+  reason: string; // Bắt buộc
+  evidenceIds: string[]; // Bắt buộc >= 1 minh chứng đã xác nhận
+  scoredByUserId: string;
+  scoredByName: string;
+  scoredByUnitId: string;
+  scoredAt: string;
 }
 
 export interface ScoreWeights {
@@ -139,10 +200,37 @@ export interface ScoreWeights {
 export interface EvaluationPeriod {
   id: string;
   name: string;
-  startDate: string;
-  endDate: string;
+  startDate: string; // 12 tháng: YYYY-01-01
+  endDate: string; // YYYY-12-31
   weights: ScoreWeights;
   isCurrent: boolean;
+  isLocked: boolean;
+  lockedAt?: string;
+  lockedBy?: string;
+  weightsNote: string; // Ghi rõ "Đề xuất, chờ chuyên gia xác nhận"
+}
+
+export interface SourceEvidenceRef {
+  evidenceId: string;
+  title: string;
+  fileName: string;
+  contributedValue: number;
+  unitLabel: string;
+  activityTitle: string;
+  activityDate: string;
+  quarter: 1 | 2 | 3 | 4;
+  commitmentTitle: string;
+  verifiedByName?: string;
+}
+
+export interface CommitmentBreakdown {
+  commitmentId: string;
+  agreementCode: string;
+  title: string;
+  targetValue: number;
+  verifiedAchieved: number;
+  unitLabel: string;
+  ratio: number; // min(100, verifiedAchieved / targetValue * 100)
 }
 
 export interface PartnerScoreInput {
@@ -161,8 +249,26 @@ export interface PartnerScoreResult {
   totalScore: number | null;
   classification: ScoreClassification;
   classificationLabel: string;
+  isProvisional: boolean; // true khi kỳ đang chạy (chỉ tính quý đã bắt đầu)
+  quartersEvaluated: number; // số quý đã xét (0..4)
+  activeQuarters: number; // số quý có hoạt động kèm minh chứng đã xác nhận
+  insufficientReason?: string;
+  commitmentBreakdowns: CommitmentBreakdown[];
+  sourceEvidences: SourceEvidenceRef[];
+  outcomeEvaluation?: RubricEvaluation | null;
+  impactEvaluation?: RubricEvaluation | null;
+  formulaNote: string;
   rationale: string[];
   computedAt: string;
+}
+
+export interface PeriodSnapshot {
+  periodId: string;
+  lockedAt: string;
+  lockedBy: string;
+  weights: ScoreWeights;
+  formulaVersion: string;
+  scores: PartnerScoreResult[];
 }
 
 export interface AuditLog {
@@ -172,7 +278,16 @@ export interface AuditLog {
   actorRole: Role;
   actorUnitId: string;
   action: string;
-  entityType: "PARTNER" | "AGREEMENT" | "COMMITMENT" | "SCORING" | "AI" | "SYSTEM" | "REMINDER";
+  entityType:
+    | "PARTNER"
+    | "AGREEMENT"
+    | "COMMITMENT"
+    | "ACTIVITY"
+    | "EVIDENCE"
+    | "SCORING"
+    | "AI"
+    | "SYSTEM"
+    | "REMINDER";
   entityId: string;
   summary: string;
   createdAt: string;
@@ -198,8 +313,12 @@ export interface CoopHubStore {
   agreements: Agreement[];
   reminders: ReminderLog[];
   commitments: Commitment[];
+  activities: Activity[];
+  evidences: Evidence[];
+  rubricEvaluations: RubricEvaluation[];
   periods: EvaluationPeriod[];
   partnerScores: PartnerScoreResult[];
+  periodSnapshots: PeriodSnapshot[];
   auditLogs: AuditLog[];
   lastResetAt: string;
 }
@@ -228,16 +347,63 @@ export const AGREEMENT_STATUS_LABELS: Record<AgreementStatus, string> = {
   HET_HAN: "Hết hạn",
 };
 
-export const COMMITMENT_STAGE_LABELS: Record<CommitmentStage, string> = {
-  CAM_KET: "Cam kết",
-  HOAT_DONG: "Hoạt động",
-  KET_QUA: "Kết quả",
-  TAC_DONG: "Tác động",
-};
-
 export const SCORE_CLASSIFICATION_LABELS: Record<ScoreClassification, string> = {
   HIEU_QUA: "Hiệu quả",
   CAN_THUC_DAY: "Cần thúc đẩy",
   KEM_HIEU_QUA: "Kém hiệu quả",
   CHUA_DU_CO_SO: "Chưa đủ cơ sở",
 };
+
+export const OUTCOME_RUBRIC: Array<{
+  level: RubricLevel;
+  label: string;
+  description: string;
+}> = [
+  {
+    level: 0,
+    label: "Chưa có sản phẩm",
+    description: "Chưa hình thành sản phẩm đầu ra nào theo cam kết.",
+  },
+  {
+    level: 40,
+    label: "Bản nháp / kế hoạch",
+    description: "Đã có đề cương, dự thảo hoặc kế hoạch triển khai kèm minh chứng.",
+  },
+  {
+    level: 70,
+    label: "Sản phẩm đã hoàn thành",
+    description: "Sản phẩm/tài liệu/chương trình đã hoàn thiện nhưng chưa nghiệm thu đưa vào sử dụng.",
+  },
+  {
+    level: 100,
+    label: "Đã nghiệm thu và được sử dụng",
+    description: "Sản phẩm đã được nghiệm thu chính thức và đưa vào áp dụng thực tế.",
+  },
+];
+
+export const IMPACT_RUBRIC: Array<{
+  level: RubricLevel;
+  label: string;
+  description: string;
+}> = [
+  {
+    level: 0,
+    label: "Chưa có tác động",
+    description: "Chưa ghi nhận thay đổi thực tế cho người học, giảng viên hoặc Nhà trường.",
+  },
+  {
+    level: 40,
+    label: "Tác động bước đầu",
+    description: "Tạo kết nối, nhận diện hoặc thử nghiệm nội bộ ở phạm vi nhỏ.",
+  },
+  {
+    level: 70,
+    label: "Tác động tích cực rõ ràng",
+    description: "Mang lại cải thiện cụ thể cho người học, giảng viên hoặc hoạt động đơn vị có minh chứng xác nhận.",
+  },
+  {
+    level: 100,
+    label: "Tác động bền vững & đo được",
+    description: "Tạo giá trị thực chất, bền vững và đo lường được cho người học, giảng viên hoặc Nhà trường (không bắt buộc trích dẫn quốc tế).",
+  },
+];

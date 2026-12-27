@@ -220,7 +220,8 @@ export function answerCoopQuestion(
   for (const ag of visibleAgreements) {
     const haystack = `${ag.code} ${ag.title} ${ag.summary}`.toLowerCase();
     const hitCount = tokens.filter((t) => haystack.includes(t)).length;
-    if (hitCount >= 2 || (tokens.length === 1 && hitCount === 1)) {
+    const requiredHits = tokens.length <= 2 ? tokens.length : Math.ceil(tokens.length * 0.5);
+    if (hitCount >= requiredHits && hitCount >= 1) {
       citations.push({
         sourceType: "AGREEMENT",
         id: ag.id,
@@ -233,7 +234,8 @@ export function answerCoopQuestion(
   for (const p of visiblePartners) {
     const haystack = `${p.name} ${p.country} ${p.notes || ""}`.toLowerCase();
     const hitCount = tokens.filter((t) => haystack.includes(t)).length;
-    if (hitCount >= 2 || (tokens.length === 1 && hitCount === 1)) {
+    const requiredHits = tokens.length <= 2 ? tokens.length : Math.ceil(tokens.length * 0.5);
+    if (hitCount >= requiredHits && hitCount >= 1) {
       const sc = visibleScores.find((s) => s.partnerId === p.id);
       citations.push({
         sourceType: "PARTNER",

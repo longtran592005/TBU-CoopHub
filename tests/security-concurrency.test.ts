@@ -191,47 +191,48 @@ describe("Hai người cập nhật cùng lúc (Optimistic Concurrency Control)"
     expect(after.rowVersion).toBe(initialVersion + 1);
   });
 
-  it("chặn ghi đè cam kết bằng ConflictError (409) khi rowVersion đã cũ", async () => {
+  it("chặn ghi đè xác nhận minh chứng bằng ConflictError (409) khi rowVersion đã cũ", async () => {
     const repo = new MemoryRelationalRepository();
     const state = await repo.listAllState();
-    const user = state.users.find((u) => u.id === "user-htpt")!;
-    const cm = state.commitments[0];
-    const initialVersion = cm.rowVersion;
+    const htptUser = state.users.find((u) => u.id === "user-htpt")!;
+    const ev = state.evidences.find((e) => e.id === "ev-fpt-1")!;
+    const initialVersion = ev.rowVersion;
 
-    const updated1 = await repo.updateCommitmentWithLock({
-      id: cm.id,
+    const updated1 = await repo.verifyEvidenceWithSoD({
+      evidenceId: ev.id,
       expectedRowVersion: initialVersion,
-      verified: true,
-      verifiedBy: user.fullName,
+      verified: false,
+      actor: htptUser,
       log: {
-        id: "log-cm-1",
-        actorId: user.id,
-        actorName: user.fullName,
-        actorRole: user.role,
-        actorUnitId: user.unitId,
-        action: "VERIFY_CM",
-        entityType: "COMMITMENT",
-        entityId: cm.id,
-        summary: "Xác nhận minh chứng.",
+        id: "log-ev-1",
+        actorId: htptUser.id,
+        actorName: htptUser.fullName,
+        actorRole: htptUser.role,
+        actorUnitId: htptUser.unitId,
+        action: "UNVERIFY_EV",
+        entityType: "EVIDENCE",
+        entityId: ev.id,
+        summary: "Bỏ xác nhận minh chứng.",
         createdAt: new Date().toISOString(),
       },
     });
-    expect(updated1.rowVersion).toBe(initialVersion + 1);
+    expect(updated1.evidence.rowVersion).toBe(initialVersion + 1);
 
     await expect(
-      repo.updateCommitmentWithLock({
-        id: cm.id,
+      repo.verifyEvidenceWithSoD({
+        evidenceId: ev.id,
         expectedRowVersion: initialVersion,
-        verified: false,
+        verified: true,
+        actor: htptUser,
         log: {
-          id: "log-cm-2",
-          actorId: user.id,
-          actorName: user.fullName,
-          actorRole: user.role,
-          actorUnitId: user.unitId,
-          action: "UNVERIFY_CM",
-          entityType: "COMMITMENT",
-          entityId: cm.id,
+          id: "log-ev-2",
+          actorId: htptUser.id,
+          actorName: htptUser.fullName,
+          actorRole: htptUser.role,
+          actorUnitId: htptUser.unitId,
+          action: "VERIFY_EV",
+          entityType: "EVIDENCE",
+          entityId: ev.id,
           summary: "Cố ghi đè với version cũ.",
           createdAt: new Date().toISOString(),
         },

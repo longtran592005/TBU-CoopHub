@@ -25,6 +25,7 @@ import { PendingReminder } from "@/lib/reminders";
 import { getAvailableTransitions } from "@/lib/workflow";
 import { AccessBadge, StatusBadge } from "./StatusBadges";
 import { EmptyState } from "./StateFeedback";
+import { formatDateVN } from "@/lib/format";
 
 const WORKFLOW_STEPS: Array<{ key: AgreementStatus; label: string }> = [
   { key: "NHAP", label: "Nháp" },
@@ -357,7 +358,7 @@ export function AgreementsView({
                         : step.key === "THAM_DINH"
                         ? "Phòng KHCN & HTPT rà soát nội dung và tính pháp lý"
                         : selected.signedDate
-                        ? `Đã ký ngày ${selected.signedDate}${selected.expiryDate ? ` — hiệu lực đến ${selected.expiryDate}` : ""}`
+                        ? `Đã ký ngày ${formatDateVN(selected.signedDate)}${selected.expiryDate ? ` — hiệu lực đến ${formatDateVN(selected.expiryDate)}` : ""}`
                         : "Ban Giám hiệu phê duyệt đưa vào hiệu lực";
 
                     return (
@@ -398,13 +399,13 @@ export function AgreementsView({
                 <div className="rounded-xl border border-[#E8EFF7] p-3">
                   <p className="text-xs text-[#647C99]">Ngày ký</p>
                   <p className="tabular-nums mt-0.5 font-medium text-[#0F2744]">
-                    {selected.signedDate || "Chưa ký"}
+                    {selected.signedDate ? formatDateVN(selected.signedDate) : "Chưa ký"}
                   </p>
                 </div>
                 <div className="rounded-xl border border-[#E8EFF7] p-3">
                   <p className="text-xs text-[#647C99]">Ngày hết hạn</p>
                   <p className="tabular-nums mt-0.5 font-medium text-[#0F2744]">
-                    {selected.expiryDate || "Chưa xác định"}
+                    {selected.expiryDate ? formatDateVN(selected.expiryDate) : "Chưa xác định"}
                   </p>
                 </div>
                 <div className="rounded-xl border border-[#E8EFF7] p-3">

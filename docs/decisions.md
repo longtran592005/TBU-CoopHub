@@ -40,17 +40,19 @@
   - `HIEU_LUC` → `GIA_HAN` / `HET_HAN` (`HTPT`, `BGH`, `ADMIN`)
 - **Tuyệt đối không xóa hẳn (hard delete)** thỏa thuận đã đạt `HIEU_LUC` hoặc đã ký (`da_ky = true`). API trả `409 Conflict`.
 
-## ADR-005: Công thức chấm điểm hiệu quả hợp tác (0–100)
-- Trọng số mặc định: Thực hiện `40`, Đầu ra `25`, Tác động `25`, Liên tục `10` (tổng bắt buộc = `100`).
-- Với 4 điểm thành phần `(thuc_hien, dau_ra, tac_dong, lien_tuc)`:
-  - Nếu thiếu bất kỳ thành phần nào (`null`/`undefined`), kết quả là `null` với phân loại **`Chưa đủ cơ sở`**, **không** coi là `0`.
-  - Điểm tổng = làm tròn 1 chữ số thập phân của tổng có trọng số: `(thuc_hien * w1 + dau_ra * w2 + tac_dong * w3 + lien_tuc * w4) / 100`.
-  - Ví dụ kiểm chuẩn: `(80, 60, 50, 100)` với trọng số `(40, 25, 25, 10)` → `32 + 15 + 12.5 + 10 = 69.5` (**Cần thúc đẩy**).
-- Ngưỡng xếp loại:
-  - `>= 70`: Hiệu quả
-  - `40 <= điểm < 70`: Cần thúc đẩy
-  - `< 40`: Kém hiệu quả
-- Lưu snapshot trọng số vào từng kỳ đánh giá để đổi trọng số kỳ mới không làm sai lệch điểm kỳ cũ.
+## ADR-005: Chuỗi đánh giá liên kết thật & công thức chấm điểm 0–100 (đề xuất, chờ chuyên gia xác nhận)
+- **Chuỗi dữ liệu liên kết thật:** `agreements → commitments → activities → evidences → rubric_evaluations (OUTCOME / IMPACT)`. Không dùng nhãn `stage` đơn lẻ.
+- **Kỳ đánh giá 12 tháng, 4 quý (`Q1–Q4`).** Minh chứng thuộc kỳ theo **ngày hoạt động (`activity_date`)**.
+- **Trọng số mặc định (đề xuất, chờ chuyên gia xác nhận; cho phép cấu hình, tổng = 100):** Thực hiện `40`, Đầu ra `25`, Tác động `25`, Liên tục `10`.
+- **Thực hiện (tự động):** tính tỷ lệ từng cam kết `min(100, đạt_đã_xác_nhận / chỉ_tiêu × 100)`, sau đó lấy **trung bình** các tỷ lệ. Tuyệt đối **không cộng** chỉ tiêu khác đơn vị tính. Gộp cam kết từ mọi thỏa thuận hiệu lực của đối tác trong kỳ.
+- **Liên tục (tự động):** số quý có hoạt động kèm minh chứng đã xác nhận / số quý đã bắt đầu. Kỳ đang chạy ghi **`Tạm tính`**; kỳ đã qua mà không có hoạt động là **`0`**. Thỏa thuận hiệu lực **dưới 1 quý (< 90 ngày)** ghi **`Chưa đủ cơ sở`**.
+- **Đầu ra (thang 0 / 40 / 70 / 100):** bắt buộc kèm ≥ 1 minh chứng đã xác nhận và lý do chấm. **Không chấm theo % chỉ tiêu** (tránh trùng với Thực hiện), chỉ chấm theo mức hoàn thiện sản phẩm: `0` Chưa có sản phẩm / `40` Bản nháp, kế hoạch / `70` Sản phẩm đã hoàn thành / `100` Đã nghiệm thu và được sử dụng.
+- **Tác động (thang 0 / 40 / 70 / 100):** bắt buộc kèm ≥ 1 minh chứng đã xác nhận và lý do chấm. Xét thay đổi cho người học, giảng viên và Nhà trường; **không bắt buộc** trích dẫn quốc tế mới đạt mức `100`.
+- **Phân tách nhiệm vụ (SoD):**
+  - Người tải minh chứng **không được tự xác nhận** (`uploaded_by_user_id !== verified_by_user_id`).
+  - Người chấm Đầu ra/Tác động **không thuộc đơn vị được chấm** (`scored_by_unit_id !== agreement.unit_id` và không phải vai trò `DON_VI`).
+- **Chốt kỳ (`is_locked`):** lưu bản chụp bất biến (`period_snapshots`) gồm điểm, công thức, trọng số và danh sách minh chứng nguồn. Kỳ đã chốt chặn mọi chỉnh sửa (`HTTP 409 Conflict`).
+- **Ngưỡng xếp loại:** `≥ 70` Hiệu quả; `40–<70` Cần thúc đẩy; `< 40` Kém hiệu quả; thiếu bất kỳ thành phần nào → `Chưa đủ cơ sở` (không tính là `0`).
 
 ## ADR-006: Bộ kết nối AI thay thế được (Adapter Pattern)
 - So sánh nhanh phương án AI/OCR tiếng Việt:

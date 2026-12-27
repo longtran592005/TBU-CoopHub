@@ -179,4 +179,85 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_login_rate_limits_locked ON login_rate_limits(locked_until);
     `,
   },
+  {
+    version: "004_linked_evaluation_chain",
+    description: "Thêm bảng activities, evidences, rubric_evaluations, period_snapshots và khóa kỳ evaluation_periods.is_locked",
+    sql: `
+      ALTER TABLE commitments DROP COLUMN IF EXISTS stage;
+      ALTER TABLE commitments DROP COLUMN IF EXISTS achieved_value;
+      ALTER TABLE commitments DROP COLUMN IF EXISTS evidence_note;
+      ALTER TABLE commitments DROP COLUMN IF EXISTS verified;
+      ALTER TABLE commitments DROP COLUMN IF EXISTS verified_by;
+
+      ALTER TABLE evaluation_periods ADD COLUMN IF NOT EXISTS is_locked BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE evaluation_periods ADD COLUMN IF NOT EXISTS locked_at TIMESTAMPTZ;
+      ALTER TABLE evaluation_periods ADD COLUMN IF NOT EXISTS locked_by TEXT;
+      ALTER TABLE evaluation_periods ADD COLUMN IF NOT EXISTS weights_note TEXT NOT NULL DEFAULT 'Đề xuất, chờ chuyên gia xác nhận';
+
+      CREATE TABLE IF NOT EXISTS activities (
+        id TEXT PRIMARY KEY,
+        commitment_id TEXT NOT NULL REFERENCES commitments(id) ON DELETE CASCADE,
+        agreement_id TEXT NOT NULL REFERENCES agreements(id) ON DELETE CASCADE,
+        partner_id TEXT NOT NULL REFERENCES partners(id),
+        unit_id TEXT NOT NULL REFERENCES units(id),
+        title TEXT NOT NULL,
+        activity_date DATE NOT NULL,
+        quarter INTEGER NOT NULL CHECK (quarter BETWEEN 1 AND 4),
+        created_by_user_id TEXT NOT NULL REFERENCES users(id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        is_demo BOOLEAN NOT NULL DEFAULT TRUE
+      );
+
+      CREATE TABLE IF NOT EXISTS evidences (
+        id TEXT PRIMARY KEY,
+        activity_id TEXT NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+        commitment_id TEXT NOT NULL REFERENCES commitments(id) ON DELETE CASCADE,
+        agreement_id TEXT NOT NULL REFERENCES agreements(id) ON DELETE CASCADE,
+        partner_id TEXT NOT NULL REFERENCES partners(id),
+        unit_id TEXT NOT NULL REFERENCES units(id),
+        title TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        contributed_value NUMERIC NOT NULL CHECK (contributed_value >= 0),
+        uploaded_by_user_id TEXT NOT NULL REFERENCES users(id),
+        uploaded_by_name TEXT NOT NULL,
+        uploaded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        verified BOOLEAN NOT NULL DEFAULT FALSE,
+        verified_by_user_id TEXT REFERENCES users(id),
+        verified_by_name TEXT,
+        verified_at TIMESTAMPTZ,
+        row_version INTEGER NOT NULL DEFAULT 1,
+        is_demo BOOLEAN NOT NULL DEFAULT TRUE,
+        CHECK (verified = FALSE OR verified_by_user_id IS NULL OR verified_by_user_id <> uploaded_by_user_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS rubric_evaluations (
+        id TEXT PRIMARY KEY,
+        period_id TEXT NOT NULL REFERENCES evaluation_periods(id) ON DELETE CASCADE,
+        partner_id TEXT NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+        unit_id TEXT NOT NULL REFERENCES units(id),
+        dimension TEXT NOT NULL CHECK (dimension IN ('OUTCOME', 'IMPACT')),
+        level INTEGER NOT NULL CHECK (level IN (0, 40, 70, 100)),
+        reason TEXT NOT NULL CHECK (LENGTH(TRIM(reason)) > 0),
+        evidence_ids JSONB NOT NULL,
+        scored_by_user_id TEXT NOT NULL REFERENCES users(id),
+        scored_by_name TEXT NOT NULL,
+        scored_by_unit_id TEXT NOT NULL REFERENCES units(id),
+        scored_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (period_id, partner_id, dimension)
+      );
+
+      CREATE TABLE IF NOT EXISTS period_snapshots (
+        period_id TEXT PRIMARY KEY REFERENCES evaluation_periods(id) ON DELETE CASCADE,
+        locked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        locked_by TEXT NOT NULL,
+        weights JSONB NOT NULL,
+        formula_version TEXT NOT NULL,
+        scores JSONB NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_activities_commitment ON activities(commitment_id);
+      CREATE INDEX IF NOT EXISTS idx_activities_date ON activities(activity_date);
+      CREATE INDEX IF NOT EXISTS idx_evidences_activity ON evidences(activity_id);
+    `,
+  },
 ];

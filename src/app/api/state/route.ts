@@ -21,6 +21,15 @@ export async function GET() {
     const visibleCommitments = store.commitments.filter((c) =>
       visibleAgreementIds.has(c.agreementId)
     );
+    const visibleActivities = store.activities.filter((a) =>
+      visibleAgreementIds.has(a.agreementId)
+    );
+    const visibleEvidences = store.evidences.filter((e) =>
+      visibleAgreementIds.has(e.agreementId)
+    );
+    const visibleRubrics = store.rubricEvaluations.filter((r) =>
+      visiblePartnerIds.has(r.partnerId)
+    );
     const visibleScores = store.partnerScores.filter((s) =>
       visiblePartnerIds.has(s.partnerId)
     );
@@ -43,8 +52,12 @@ export async function GET() {
       partners: visiblePartners,
       agreements: visibleAgreements,
       commitments: visibleCommitments,
+      activities: visibleActivities,
+      evidences: visibleEvidences,
+      rubricEvaluations: visibleRubrics,
       periods: store.periods,
       partnerScores: visibleScores,
+      periodSnapshots: store.periodSnapshots,
       pendingReminders,
       reminderLogs: visibleReminderLogs,
       auditLogs: visibleAuditLogs,

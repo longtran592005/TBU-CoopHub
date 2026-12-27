@@ -14,10 +14,12 @@ import {
   X,
 } from "lucide-react";
 import {
+  Activity,
   Agreement,
   AuditLog,
   Commitment,
   EvaluationPeriod,
+  Evidence,
   Partner,
   PartnerScoreResult,
   ReminderLog,
@@ -49,6 +51,8 @@ interface ApiState {
   partners: Partner[];
   agreements: Agreement[];
   commitments: Commitment[];
+  activities: Activity[];
+  evidences: Evidence[];
   periods: EvaluationPeriod[];
   partnerScores: PartnerScoreResult[];
   pendingReminders: PendingReminder[];
@@ -261,7 +265,9 @@ export function CoopHubClient() {
                 {NAV_ITEMS.find((i) => i.key === activeTab)?.label}
               </h1>
               <p className="truncate text-xs text-[#647C99]">
-                {currentUnit?.shortName || data.currentUser.unitId} • {data.currentUser.roleLabel}
+                {data.currentUser.role === "BGH"
+                  ? "Ban Giám hiệu"
+                  : `${currentUnit?.shortName || data.currentUser.unitId} • ${data.currentUser.roleLabel}`}
               </p>
             </div>
           </div>
@@ -299,12 +305,14 @@ export function CoopHubClient() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 pb-24 sm:px-6">
+        <main className="mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 pb-28 sm:px-6">
           {activeTab === "dashboard" ? (
             <DashboardView
               partners={data.partners}
               agreements={data.agreements}
               commitments={data.commitments}
+              activities={data.activities}
+              evidences={data.evidences}
               partnerScores={data.partnerScores}
               pendingReminders={data.pendingReminders}
               currentPeriod={currentPeriod}
@@ -338,7 +346,10 @@ export function CoopHubClient() {
 
           {activeTab === "scoring" ? (
             <ScoringView
+              agreements={data.agreements}
               commitments={data.commitments}
+              activities={data.activities}
+              evidences={data.evidences}
               partners={data.partners}
               periods={data.periods}
               partnerScores={data.partnerScores}

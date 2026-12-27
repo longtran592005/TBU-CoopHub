@@ -1,20 +1,26 @@
 import { Pool, PoolClient } from "@neondatabase/serverless";
 import { createDemoStore, getDemoUserPasswordFromEnv } from "../demo-data";
-import { ConflictError, DatabaseError } from "../errors";
+import { ConflictError, DatabaseError, ForbiddenError, ValidationError } from "../errors";
+import { getQuarterFromDate } from "../format";
 import { hashPassword } from "../password";
-import { calculatePartnerScore, validateWeights } from "../scoring";
+import { computePartnerScoreFromChain, validateWeights } from "../scoring";
 import {
+  Activity,
   Agreement,
   AgreementStatus,
   AuditLog,
   Commitment,
   CoopHubStore,
   EvaluationPeriod,
+  Evidence,
   Partner,
   PartnerScoreResult,
+  PeriodSnapshot,
   ReminderLog,
   ROLE_LABELS,
   Role,
+  RubricEvaluation,
+  RubricLevel,
   ScoreWeights,
   Unit,
   User,
@@ -52,20 +58,31 @@ export interface CoopHubRepository {
   }): Promise<Agreement>;
   deleteAgreement(id: string, log: AuditLog): Promise<void>;
   createCommitment(commitment: Commitment, log: AuditLog): Promise<Commitment>;
-  updateCommitmentWithLock(params: {
-    id: string;
+  createActivity(activity: Activity, log: AuditLog): Promise<Activity>;
+  createEvidence(evidence: Evidence, log: AuditLog): Promise<Evidence>;
+  verifyEvidenceWithSoD(params: {
+    evidenceId: string;
     expectedRowVersion: number;
-    achievedValue?: number | null;
-    evidenceNote?: string;
-    verified?: boolean;
-    verifiedBy?: string;
+    verified: boolean;
+    actor: User;
     log: AuditLog;
-  }): Promise<Commitment>;
+  }): Promise<{ evidence: Evidence; partnerScores: PartnerScoreResult[] }>;
+  saveRubricEvaluation(params: {
+    periodId: string;
+    partnerId: string;
+    dimension: "OUTCOME" | "IMPACT";
+    level: RubricLevel;
+    reason: string;
+    evidenceIds: string[];
+    actor: User;
+    log: AuditLog;
+  }): Promise<{ evaluation: RubricEvaluation; partnerScores: PartnerScoreResult[] }>;
   updatePeriodWeights(
     periodId: string,
     weights: ScoreWeights,
     log: AuditLog
   ): Promise<{ period: EvaluationPeriod; partnerScores: PartnerScoreResult[] }>;
+  lockPeriod(periodId: string, actor: User, log: AuditLog): Promise<PeriodSnapshot>;
   saveReminders(logs: ReminderLog[], auditLog?: AuditLog): Promise<ReminderLog[]>;
   appendAuditLog(log: AuditLog): Promise<void>;
   resetDemoData(actor: User): Promise<string>;
@@ -77,6 +94,29 @@ function getDatabaseUrl(): string | undefined {
 
 export function getStorageMode(): "neon-postgres" | "memory-relational" {
   return getDatabaseUrl() ? "neon-postgres" : "memory-relational";
+}
+
+function findPeriodForDate(periods: EvaluationPeriod[], dateStr: string): EvaluationPeriod | undefined {
+  return periods.find((p) => dateStr >= p.startDate && dateStr <= p.endDate);
+}
+
+function recomputeScoresForPeriod(store: CoopHubStore, period: EvaluationPeriod): PartnerScoreResult[] {
+  const computed = store.partners.map((p) =>
+    computePartnerScoreFromChain({
+      partnerId: p.id,
+      period,
+      agreements: store.agreements,
+      commitments: store.commitments,
+      activities: store.activities,
+      evidences: store.evidences,
+      rubricEvaluations: store.rubricEvaluations,
+    })
+  );
+  store.partnerScores = [
+    ...store.partnerScores.filter((s) => s.periodId !== period.id),
+    ...computed,
+  ];
+  return computed;
 }
 
 function isoDateOnly(v: unknown): string | null {
@@ -91,10 +131,6 @@ function isoDateTime(v: unknown): string {
   if (v instanceof Date) return v.toISOString();
   return new Date().toISOString();
 }
-
-/* ============================================================
- * NEON POSTGRES RELATIONAL REPOSITORY (Transactions + Locking)
- * ============================================================ */
 
 declare global {
   // eslint-disable-next-line no-var
@@ -126,7 +162,12 @@ async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promi
     return result;
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
-    if (err instanceof ConflictError || err instanceof DatabaseError) {
+    if (
+      err instanceof ConflictError ||
+      err instanceof DatabaseError ||
+      err instanceof ForbiddenError ||
+      err instanceof ValidationError
+    ) {
       throw err;
     }
     console.error("[TBU CoopHub][Neon Transaction Error]:", err);
@@ -157,6 +198,10 @@ async function insertAuditLogTx(client: PoolClient, log: AuditLog): Promise<void
   );
 }
 
+/* ============================================================
+ * NEON POSTGRES RELATIONAL REPOSITORY
+ * ============================================================ */
+
 class NeonRelationalRepository implements CoopHubRepository {
   readonly mode = "neon-postgres" as const;
 
@@ -170,7 +215,6 @@ class NeonRelationalRepository implements CoopHubRepository {
           applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
       `);
-
       const appliedRes = await client.query<{ version: string }>(
         "SELECT version FROM schema_migrations"
       );
@@ -186,7 +230,6 @@ class NeonRelationalRepository implements CoopHubRepository {
         }
       }
 
-      // Kiểm tra nếu chưa có đơn vị nào thì seed dữ liệu DEMO ban đầu
       const unitCountRes = await client.query<{ count: string }>(
         "SELECT COUNT(*)::text AS count FROM units"
       );
@@ -200,166 +243,88 @@ class NeonRelationalRepository implements CoopHubRepository {
 
   private async seedDemoTx(client: PoolClient): Promise<void> {
     const seed = createDemoStore();
-
     for (const u of seed.units) {
       await client.query(
         `INSERT INTO units (id, code, name, short_name, description, majors)
-         VALUES ($1,$2,$3,$4,$5,$6::jsonb)
-         ON CONFLICT (id) DO NOTHING`,
+         VALUES ($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT (id) DO NOTHING`,
         [u.id, u.code, u.name, u.shortName, u.description, JSON.stringify(u.majors || [])]
       );
     }
-
     for (const usr of seed.users) {
       const envPass = getDemoUserPasswordFromEnv(usr.id);
-      const passwordHash = envPass
-        ? await hashPassword(envPass)
-        : "LOCKED_NO_ENV_PASSWORD";
+      const passwordHash = envPass ? await hashPassword(envPass) : "LOCKED_NO_ENV_PASSWORD";
       await client.query(
         `INSERT INTO users (id, email, full_name, password_hash, role, unit_id, title, is_demo, active)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE)
-         ON CONFLICT (id) DO NOTHING`,
-        [
-          usr.id,
-          usr.email,
-          usr.fullName,
-          passwordHash,
-          usr.role,
-          usr.unitId,
-          usr.title,
-          usr.isDemo,
-        ]
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE) ON CONFLICT (id) DO NOTHING`,
+        [usr.id, usr.email, usr.fullName, passwordHash, usr.role, usr.unitId, usr.title, usr.isDemo]
       );
     }
-
     for (const p of seed.partners) {
       await client.query(
         `INSERT INTO partners (id, name, country, type, scope, unit_id, access_level, contact_name, contact_email, website, notes, is_demo, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-         ON CONFLICT (id) DO NOTHING`,
-        [
-          p.id,
-          p.name,
-          p.country,
-          p.type,
-          p.scope,
-          p.unitId,
-          p.accessLevel,
-          p.contactName,
-          p.contactEmail,
-          p.website || "",
-          p.notes || "",
-          p.isDemo,
-          p.createdAt,
-        ]
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (id) DO NOTHING`,
+        [p.id, p.name, p.country, p.type, p.scope, p.unitId, p.accessLevel, p.contactName, p.contactEmail, p.website || "", p.notes || "", p.isDemo, p.createdAt]
       );
     }
-
     for (const ag of seed.agreements) {
       await client.query(
         `INSERT INTO agreements (id, code, title, partner_id, unit_id, access_level, status, signed_date, expiry_date, is_signed, version, row_version, summary, created_by, updated_at, is_demo)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
-         ON CONFLICT (id) DO NOTHING`,
-        [
-          ag.id,
-          ag.code,
-          ag.title,
-          ag.partnerId,
-          ag.unitId,
-          ag.accessLevel,
-          ag.status,
-          ag.signedDate || null,
-          ag.expiryDate || null,
-          ag.isSigned,
-          ag.version,
-          ag.rowVersion,
-          ag.summary,
-          ag.createdBy,
-          ag.updatedAt,
-          ag.isDemo,
-        ]
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (id) DO NOTHING`,
+        [ag.id, ag.code, ag.title, ag.partnerId, ag.unitId, ag.accessLevel, ag.status, ag.signedDate || null, ag.expiryDate || null, ag.isSigned, ag.version, ag.rowVersion, ag.summary, ag.createdBy, ag.updatedAt, ag.isDemo]
       );
       for (const v of ag.versions) {
         await client.query(
           `INSERT INTO agreement_versions (id, agreement_id, version, file_name, note, uploaded_by, uploaded_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)
-           ON CONFLICT (id) DO NOTHING`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING`,
           [v.id, v.agreementId, v.version, v.fileName, v.note, v.uploadedBy, v.uploadedAt]
         );
       }
     }
-
     for (const cm of seed.commitments) {
       await client.query(
-        `INSERT INTO commitments (id, agreement_id, partner_id, unit_id, title, stage, target_value, achieved_value, unit_label, evidence_note, verified, verified_by, updated_at, row_version, is_demo)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-         ON CONFLICT (id) DO NOTHING`,
-        [
-          cm.id,
-          cm.agreementId,
-          cm.partnerId,
-          cm.unitId,
-          cm.title,
-          cm.stage,
-          cm.targetValue,
-          cm.achievedValue,
-          cm.unitLabel,
-          cm.evidenceNote,
-          cm.verified,
-          cm.verifiedBy || null,
-          cm.updatedAt,
-          cm.rowVersion,
-          cm.isDemo,
-        ]
+        `INSERT INTO commitments (id, agreement_id, partner_id, unit_id, title, target_value, unit_label, updated_at, row_version, is_demo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (id) DO NOTHING`,
+        [cm.id, cm.agreementId, cm.partnerId, cm.unitId, cm.title, cm.targetValue, cm.unitLabel, cm.updatedAt, cm.rowVersion, cm.isDemo]
       );
     }
-
+    for (const act of seed.activities) {
+      await client.query(
+        `INSERT INTO activities (id, commitment_id, agreement_id, partner_id, unit_id, title, activity_date, quarter, created_by_user_id, created_at, is_demo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (id) DO NOTHING`,
+        [act.id, act.commitmentId, act.agreementId, act.partnerId, act.unitId, act.title, act.activityDate, act.quarter, act.createdByUserId, act.createdAt, act.isDemo]
+      );
+    }
+    for (const ev of seed.evidences) {
+      await client.query(
+        `INSERT INTO evidences (id, activity_id, commitment_id, agreement_id, partner_id, unit_id, title, file_name, contributed_value, uploaded_by_user_id, uploaded_by_name, uploaded_at, verified, verified_by_user_id, verified_by_name, verified_at, row_version, is_demo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT (id) DO NOTHING`,
+        [ev.id, ev.activityId, ev.commitmentId, ev.agreementId, ev.partnerId, ev.unitId, ev.title, ev.fileName, ev.contributedValue, ev.uploadedByUserId, ev.uploadedByName, ev.uploadedAt, ev.verified, ev.verifiedByUserId || null, ev.verifiedByName || null, ev.verifiedAt || null, ev.rowVersion, ev.isDemo]
+      );
+    }
     for (const per of seed.periods) {
       await client.query(
-        `INSERT INTO evaluation_periods (id, name, start_date, end_date, weight_execution, weight_output, weight_impact, weight_continuity, is_current)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-         ON CONFLICT (id) DO NOTHING`,
-        [
-          per.id,
-          per.name,
-          per.startDate,
-          per.endDate,
-          per.weights.execution,
-          per.weights.output,
-          per.weights.impact,
-          per.weights.continuity,
-          per.isCurrent,
-        ]
+        `INSERT INTO evaluation_periods (id, name, start_date, end_date, weight_execution, weight_output, weight_impact, weight_continuity, is_current, is_locked, locked_at, locked_by, weights_note)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (id) DO NOTHING`,
+        [per.id, per.name, per.startDate, per.endDate, per.weights.execution, per.weights.output, per.weights.impact, per.weights.continuity, per.isCurrent, per.isLocked, per.lockedAt || null, per.lockedBy || null, per.weightsNote]
       );
     }
-
-    for (const sc of seed.partnerScores) {
+    for (const rb of seed.rubricEvaluations) {
       await client.query(
-        `INSERT INTO partner_scores (id, period_id, partner_id, score_execution, score_output, score_impact, score_continuity, weights_snapshot, total_score, classification, classification_label, rationale, computed_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12::jsonb,$13)
-         ON CONFLICT (id) DO NOTHING`,
-        [
-          sc.id,
-          sc.periodId,
-          sc.partnerId,
-          sc.inputs.execution,
-          sc.inputs.output,
-          sc.inputs.impact,
-          sc.inputs.continuity,
-          JSON.stringify(sc.weightsSnapshot),
-          sc.totalScore,
-          sc.classification,
-          sc.classificationLabel,
-          JSON.stringify(sc.rationale),
-          sc.computedAt,
-        ]
+        `INSERT INTO rubric_evaluations (id, period_id, partner_id, unit_id, dimension, level, reason, evidence_ids, scored_by_user_id, scored_by_name, scored_by_unit_id, scored_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12) ON CONFLICT (id) DO NOTHING`,
+        [rb.id, rb.periodId, rb.partnerId, rb.unitId, rb.dimension, rb.level, rb.reason, JSON.stringify(rb.evidenceIds), rb.scoredByUserId, rb.scoredByName, rb.scoredByUnitId, rb.scoredAt]
       );
     }
-
+    for (const snap of seed.periodSnapshots) {
+      await client.query(
+        `INSERT INTO period_snapshots (period_id, locked_at, locked_by, weights, formula_version, scores)
+         VALUES ($1,$2,$3,$4::jsonb,$5,$6::jsonb) ON CONFLICT (period_id) DO NOTHING`,
+        [snap.periodId, snap.lockedAt, snap.lockedBy, JSON.stringify(snap.weights), snap.formulaVersion, JSON.stringify(snap.scores)]
+      );
+    }
     for (const log of seed.auditLogs) {
       await insertAuditLogTx(client, log);
     }
-
     await client.query(
       `INSERT INTO system_meta (key, value, updated_at)
        VALUES ('last_reset_at', $1, NOW())
@@ -388,8 +353,7 @@ class NeonRelationalRepository implements CoopHubRepository {
       "SELECT id, email, full_name, role, unit_id, title, is_demo FROM users WHERE id = $1 AND active = TRUE LIMIT 1",
       [id]
     );
-    if (res.rows.length === 0) return null;
-    return this.mapUserRow(res.rows[0]);
+    return res.rows.length ? this.mapUserRow(res.rows[0]) : null;
   }
 
   async findUserByEmailWithPassword(email: string): Promise<UserWithPassword | null> {
@@ -403,48 +367,30 @@ class NeonRelationalRepository implements CoopHubRepository {
     const row = res.rows[0];
     const userId = String(row.id);
     let passwordHash = String(row.password_hash || "");
-
-    // Tự động mở khóa tài khoản DEMO đang LOCKED_NO_ENV_PASSWORD khi biến môi trường đã được cấu hình
-    if (
-      Boolean(row.is_demo) &&
-      (!passwordHash || passwordHash === "LOCKED_NO_ENV_PASSWORD")
-    ) {
+    if (Boolean(row.is_demo) && (!passwordHash || passwordHash === "LOCKED_NO_ENV_PASSWORD")) {
       const envPass = getDemoUserPasswordFromEnv(userId);
       if (envPass) {
         passwordHash = await hashPassword(envPass);
         await this.updateUserPasswordHash(userId, passwordHash);
       }
     }
-
-    return {
-      ...this.mapUserRow(row),
-      passwordHash,
-    };
+    return { ...this.mapUserRow(row), passwordHash };
   }
 
   async updateUserPasswordHash(userId: string, passwordHash: string): Promise<void> {
     await this.ensureMigratedAndSeeded();
     await withTransaction(async (client) => {
-      await client.query(
-        "UPDATE users SET password_hash = $1 WHERE id = $2",
-        [passwordHash, userId]
-      );
+      await client.query("UPDATE users SET password_hash = $1 WHERE id = $2", [passwordHash, userId]);
     });
   }
 
-  async checkLoginRateLimit(
-    key: string,
-    maxAttempts: number,
-    windowMs: number
-  ): Promise<RateLimitStatus> {
+  async checkLoginRateLimit(key: string, maxAttempts: number, windowMs: number): Promise<RateLimitStatus> {
     await this.ensureMigratedAndSeeded();
     const res = await getPool().query(
       "SELECT attempts, window_start, locked_until FROM login_rate_limits WHERE rate_key = $1 LIMIT 1",
       [key]
     );
-    if (res.rows.length === 0) {
-      return { allowed: true, attempts: 0, retryAfterSeconds: 0 };
-    }
+    if (res.rows.length === 0) return { allowed: true, attempts: 0, retryAfterSeconds: 0 };
     const row = res.rows[0];
     const now = Date.now();
     const lockedUntilMs = row.locked_until ? new Date(row.locked_until).getTime() : 0;
@@ -456,9 +402,7 @@ class NeonRelationalRepository implements CoopHubRepository {
       };
     }
     const windowStartMs = new Date(row.window_start).getTime();
-    if (now - windowStartMs > windowMs) {
-      return { allowed: true, attempts: 0, retryAfterSeconds: 0 };
-    }
+    if (now - windowStartMs > windowMs) return { allowed: true, attempts: 0, retryAfterSeconds: 0 };
     const attempts = Number(row.attempts);
     return {
       allowed: attempts < maxAttempts,
@@ -467,45 +411,33 @@ class NeonRelationalRepository implements CoopHubRepository {
     };
   }
 
-  async recordFailedLogin(
-    key: string,
-    maxAttempts: number,
-    windowMs: number
-  ): Promise<RateLimitStatus> {
+  async recordFailedLogin(key: string, maxAttempts: number, windowMs: number): Promise<RateLimitStatus> {
     await this.ensureMigratedAndSeeded();
     return withTransaction(async (client) => {
       const now = new Date();
       const nowMs = now.getTime();
       const curRes = await client.query(
-        "SELECT attempts, window_start, locked_until FROM login_rate_limits WHERE rate_key = $1 FOR UPDATE",
+        "SELECT attempts, window_start FROM login_rate_limits WHERE rate_key = $1 FOR UPDATE",
         [key]
       );
-
       let attempts = 1;
       let windowStart = now;
       if (curRes.rows.length > 0) {
-        const cur = curRes.rows[0];
-        const prevStartMs = new Date(cur.window_start).getTime();
+        const prevStartMs = new Date(curRes.rows[0].window_start).getTime();
         if (nowMs - prevStartMs <= windowMs) {
-          attempts = Number(cur.attempts) + 1;
+          attempts = Number(curRes.rows[0].attempts) + 1;
           windowStart = new Date(prevStartMs);
         }
       }
-
-      const lockedUntil =
-        attempts >= maxAttempts ? new Date(nowMs + windowMs) : null;
-
+      const lockedUntil = attempts >= maxAttempts ? new Date(nowMs + windowMs) : null;
       await client.query(
         `INSERT INTO login_rate_limits (rate_key, attempts, window_start, locked_until, updated_at)
-         VALUES ($1, $2, $3, $4, $5)
+         VALUES ($1,$2,$3,$4,$5)
          ON CONFLICT (rate_key) DO UPDATE
-         SET attempts = EXCLUDED.attempts,
-             window_start = EXCLUDED.window_start,
-             locked_until = EXCLUDED.locked_until,
-             updated_at = EXCLUDED.updated_at`,
+         SET attempts = EXCLUDED.attempts, window_start = EXCLUDED.window_start,
+             locked_until = EXCLUDED.locked_until, updated_at = EXCLUDED.updated_at`,
         [key, attempts, windowStart.toISOString(), lockedUntil ? lockedUntil.toISOString() : null, now.toISOString()]
       );
-
       return {
         allowed: !lockedUntil,
         attempts,
@@ -522,7 +454,6 @@ class NeonRelationalRepository implements CoopHubRepository {
   async listAllState(): Promise<CoopHubStore> {
     await this.ensureMigratedAndSeeded();
     const pool = getPool();
-
     const [
       unitsRes,
       usersRes,
@@ -531,8 +462,11 @@ class NeonRelationalRepository implements CoopHubRepository {
       versionsRes,
       remindersRes,
       commitmentsRes,
+      activitiesRes,
+      evidencesRes,
+      rubricsRes,
       periodsRes,
-      scoresRes,
+      snapshotsRes,
       auditRes,
       metaRes,
     ] = await Promise.all([
@@ -543,8 +477,11 @@ class NeonRelationalRepository implements CoopHubRepository {
       pool.query("SELECT * FROM agreement_versions ORDER BY version DESC"),
       pool.query("SELECT * FROM reminders ORDER BY sent_at DESC"),
       pool.query("SELECT * FROM commitments ORDER BY updated_at DESC"),
+      pool.query("SELECT * FROM activities ORDER BY activity_date DESC"),
+      pool.query("SELECT * FROM evidences ORDER BY uploaded_at DESC"),
+      pool.query("SELECT * FROM rubric_evaluations ORDER BY scored_at DESC"),
       pool.query("SELECT * FROM evaluation_periods ORDER BY start_date DESC"),
-      pool.query("SELECT * FROM partner_scores ORDER BY computed_at DESC"),
+      pool.query("SELECT * FROM period_snapshots"),
       pool.query("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200"),
       pool.query("SELECT value FROM system_meta WHERE key = 'last_reset_at' LIMIT 1"),
     ]);
@@ -573,9 +510,7 @@ class NeonRelationalRepository implements CoopHubRepository {
       description: String(u.description || ""),
       majors: Array.isArray(u.majors) ? u.majors : [],
     }));
-
     const users: User[] = usersRes.rows.map((r) => this.mapUserRow(r));
-
     const partners: Partner[] = partnersRes.rows.map((p) => ({
       id: String(p.id),
       name: String(p.name),
@@ -591,7 +526,6 @@ class NeonRelationalRepository implements CoopHubRepository {
       isDemo: Boolean(p.is_demo),
       createdAt: isoDateTime(p.created_at),
     }));
-
     const agreements: Agreement[] = agreementsRes.rows.map((a) => ({
       id: String(a.id),
       code: String(a.code),
@@ -611,7 +545,6 @@ class NeonRelationalRepository implements CoopHubRepository {
       versions: versionsByAg.get(String(a.id)) || [],
       isDemo: Boolean(a.is_demo),
     }));
-
     const reminders: ReminderLog[] = remindersRes.rows.map((r) => ({
       id: String(r.id),
       agreementId: String(r.agreement_id),
@@ -620,25 +553,65 @@ class NeonRelationalRepository implements CoopHubRepository {
       recipientUnitId: String(r.recipient_unit_id),
       message: String(r.message),
     }));
-
     const commitments: Commitment[] = commitmentsRes.rows.map((c) => ({
       id: String(c.id),
       agreementId: String(c.agreement_id),
       partnerId: String(c.partner_id),
       unitId: String(c.unit_id),
       title: String(c.title),
-      stage: c.stage,
       targetValue: Number(c.target_value),
-      achievedValue: c.achieved_value === null ? null : Number(c.achieved_value),
       unitLabel: String(c.unit_label),
-      evidenceNote: String(c.evidence_note || ""),
-      verified: Boolean(c.verified),
-      verifiedBy: c.verified_by ? String(c.verified_by) : undefined,
       updatedAt: isoDateTime(c.updated_at),
       rowVersion: Number(c.row_version),
       isDemo: Boolean(c.is_demo),
     }));
-
+    const activities: Activity[] = activitiesRes.rows.map((a) => ({
+      id: String(a.id),
+      commitmentId: String(a.commitment_id),
+      agreementId: String(a.agreement_id),
+      partnerId: String(a.partner_id),
+      unitId: String(a.unit_id),
+      title: String(a.title),
+      activityDate: isoDateOnly(a.activity_date) || "",
+      quarter: Number(a.quarter) as 1 | 2 | 3 | 4,
+      createdByUserId: String(a.created_by_user_id),
+      createdAt: isoDateTime(a.created_at),
+      isDemo: Boolean(a.is_demo),
+    }));
+    const evidences: Evidence[] = evidencesRes.rows.map((e) => ({
+      id: String(e.id),
+      activityId: String(e.activity_id),
+      commitmentId: String(e.commitment_id),
+      agreementId: String(e.agreement_id),
+      partnerId: String(e.partner_id),
+      unitId: String(e.unit_id),
+      title: String(e.title),
+      fileName: String(e.file_name),
+      contributedValue: Number(e.contributed_value),
+      uploadedByUserId: String(e.uploaded_by_user_id),
+      uploadedByName: String(e.uploaded_by_name),
+      uploadedAt: isoDateTime(e.uploaded_at),
+      verified: Boolean(e.verified),
+      verifiedByUserId: e.verified_by_user_id ? String(e.verified_by_user_id) : undefined,
+      verifiedByName: e.verified_by_name ? String(e.verified_by_name) : undefined,
+      verifiedAt: e.verified_at ? isoDateTime(e.verified_at) : undefined,
+      rowVersion: Number(e.row_version),
+      isDemo: Boolean(e.is_demo),
+    }));
+    const rubricEvaluations: RubricEvaluation[] = rubricsRes.rows.map((r) => ({
+      id: String(r.id),
+      periodId: String(r.period_id),
+      partnerId: String(r.partner_id),
+      unitId: String(r.unit_id),
+      dimension: r.dimension,
+      level: Number(r.level) as RubricLevel,
+      reason: String(r.reason),
+      evidenceIds: Array.isArray(r.evidence_ids) ? r.evidence_ids : [],
+      scoredByUserId: String(r.scored_by_user_id),
+      scoredByName: String(r.scored_by_name),
+      scoredByUnitId: String(r.scored_by_unit_id),
+      scoredAt: isoDateTime(r.scored_at),
+    }));
     const periods: EvaluationPeriod[] = periodsRes.rows.map((per) => ({
       id: String(per.id),
       name: String(per.name),
@@ -651,26 +624,19 @@ class NeonRelationalRepository implements CoopHubRepository {
         continuity: Number(per.weight_continuity),
       },
       isCurrent: Boolean(per.is_current),
+      isLocked: Boolean(per.is_locked),
+      lockedAt: per.locked_at ? isoDateTime(per.locked_at) : undefined,
+      lockedBy: per.locked_by ? String(per.locked_by) : undefined,
+      weightsNote: String(per.weights_note || "Đề xuất, chờ chuyên gia xác nhận"),
     }));
-
-    const partnerScores: PartnerScoreResult[] = scoresRes.rows.map((s) => ({
-      id: String(s.id),
-      periodId: String(s.period_id),
-      partnerId: String(s.partner_id),
-      inputs: {
-        execution: s.score_execution === null ? null : Number(s.score_execution),
-        output: s.score_output === null ? null : Number(s.score_output),
-        impact: s.score_impact === null ? null : Number(s.score_impact),
-        continuity: s.score_continuity === null ? null : Number(s.score_continuity),
-      },
-      weightsSnapshot: s.weights_snapshot as ScoreWeights,
-      totalScore: s.total_score === null ? null : Number(s.total_score),
-      classification: s.classification,
-      classificationLabel: String(s.classification_label),
-      rationale: Array.isArray(s.rationale) ? s.rationale : [],
-      computedAt: isoDateTime(s.computed_at),
+    const periodSnapshots: PeriodSnapshot[] = snapshotsRes.rows.map((sn) => ({
+      periodId: String(sn.period_id),
+      lockedAt: isoDateTime(sn.locked_at),
+      lockedBy: String(sn.locked_by),
+      weights: sn.weights as ScoreWeights,
+      formulaVersion: String(sn.formula_version),
+      scores: (sn.scores || []) as PartnerScoreResult[],
     }));
-
     const auditLogs: AuditLog[] = auditRes.rows.map((l) => ({
       id: String(l.id),
       actorId: String(l.actor_id),
@@ -684,6 +650,24 @@ class NeonRelationalRepository implements CoopHubRepository {
       createdAt: isoDateTime(l.created_at),
     }));
 
+    const currentPeriod = periods.find((p) => p.isCurrent) || periods[0];
+    const snapshotMap = new Map(periodSnapshots.map((s) => [s.periodId, s]));
+    const partnerScores = currentPeriod
+      ? currentPeriod.isLocked && snapshotMap.has(currentPeriod.id)
+        ? snapshotMap.get(currentPeriod.id)!.scores
+        : partners.map((p) =>
+            computePartnerScoreFromChain({
+              partnerId: p.id,
+              period: currentPeriod,
+              agreements,
+              commitments,
+              activities,
+              evidences,
+              rubricEvaluations,
+            })
+          )
+      : [];
+
     return {
       units,
       users,
@@ -691,8 +675,12 @@ class NeonRelationalRepository implements CoopHubRepository {
       agreements,
       reminders,
       commitments,
+      activities,
+      evidences,
+      rubricEvaluations,
       periods,
       partnerScores,
+      periodSnapshots,
       auditLogs,
       lastResetAt: metaRes.rows[0]?.value || new Date().toISOString(),
     };
@@ -704,21 +692,7 @@ class NeonRelationalRepository implements CoopHubRepository {
       await client.query(
         `INSERT INTO partners (id, name, country, type, scope, unit_id, access_level, contact_name, contact_email, website, notes, is_demo, created_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-        [
-          partner.id,
-          partner.name,
-          partner.country,
-          partner.type,
-          partner.scope,
-          partner.unitId,
-          partner.accessLevel,
-          partner.contactName,
-          partner.contactEmail,
-          partner.website || "",
-          partner.notes || "",
-          partner.isDemo,
-          partner.createdAt,
-        ]
+        [partner.id, partner.name, partner.country, partner.type, partner.scope, partner.unitId, partner.accessLevel, partner.contactName, partner.contactEmail, partner.website || "", partner.notes || "", partner.isDemo, partner.createdAt]
       );
       await insertAuditLogTx(client, log);
       return partner;
@@ -731,24 +705,7 @@ class NeonRelationalRepository implements CoopHubRepository {
       await client.query(
         `INSERT INTO agreements (id, code, title, partner_id, unit_id, access_level, status, signed_date, expiry_date, is_signed, version, row_version, summary, created_by, updated_at, is_demo)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-        [
-          agreement.id,
-          agreement.code,
-          agreement.title,
-          agreement.partnerId,
-          agreement.unitId,
-          agreement.accessLevel,
-          agreement.status,
-          agreement.signedDate || null,
-          agreement.expiryDate || null,
-          agreement.isSigned,
-          agreement.version,
-          agreement.rowVersion,
-          agreement.summary,
-          agreement.createdBy,
-          agreement.updatedAt,
-          agreement.isDemo,
-        ]
+        [agreement.id, agreement.code, agreement.title, agreement.partnerId, agreement.unitId, agreement.accessLevel, agreement.status, agreement.signedDate || null, agreement.expiryDate || null, agreement.isSigned, agreement.version, agreement.rowVersion, agreement.summary, agreement.createdBy, agreement.updatedAt, agreement.isDemo]
       );
       for (const v of agreement.versions) {
         await client.query(
@@ -772,78 +729,34 @@ class NeonRelationalRepository implements CoopHubRepository {
   }): Promise<Agreement> {
     await this.ensureMigratedAndSeeded();
     return withTransaction(async (client) => {
-      const currentRes = await client.query(
-        "SELECT * FROM agreements WHERE id = $1 FOR UPDATE",
-        [params.id]
-      );
-      if (currentRes.rows.length === 0) {
-        throw new DatabaseError("Không tìm thấy thỏa thuận.");
-      }
+      const currentRes = await client.query("SELECT * FROM agreements WHERE id = $1 FOR UPDATE", [params.id]);
+      if (currentRes.rows.length === 0) throw new DatabaseError("Không tìm thấy thỏa thuận.");
       const cur = currentRes.rows[0];
-      const currentRowVersion = Number(cur.row_version);
-      if (currentRowVersion !== params.expectedRowVersion) {
-        throw new ConflictError(
-          `Thỏa thuận ${cur.code} vừa được người dùng khác cập nhật (phiên bản hiện tại: ${currentRowVersion}). Vui lòng tải lại trước khi lưu.`
-        );
+      if (Number(cur.row_version) !== params.expectedRowVersion) {
+        throw new ConflictError(`Thỏa thuận ${cur.code} vừa được cập nhật. Vui lòng tải lại.`);
       }
-
       const nextStatus = params.nextStatus || (cur.status as AgreementStatus);
       const nextIsSigned = params.marksSigned ? true : Boolean(cur.is_signed);
       const nextSignedDate = params.marksSigned
         ? isoDateOnly(cur.signed_date) || new Date().toISOString().slice(0, 10)
         : isoDateOnly(cur.signed_date);
-      const nextFileVersion = params.newVersionFile
-        ? Number(cur.version) + 1
-        : Number(cur.version);
+      const nextFileVersion = params.newVersionFile ? Number(cur.version) + 1 : Number(cur.version);
       const nowIso = new Date().toISOString();
-
       const updateRes = await client.query(
-        `UPDATE agreements
-         SET status = $1,
-             is_signed = $2,
-             signed_date = $3,
-             version = $4,
-             row_version = row_version + 1,
-             updated_at = $5
-         WHERE id = $6 AND row_version = $7
-         RETURNING *`,
-        [
-          nextStatus,
-          nextIsSigned,
-          nextSignedDate,
-          nextFileVersion,
-          nowIso,
-          params.id,
-          params.expectedRowVersion,
-        ]
+        `UPDATE agreements SET status=$1, is_signed=$2, signed_date=$3, version=$4, row_version=row_version+1, updated_at=$5
+         WHERE id=$6 AND row_version=$7 RETURNING *`,
+        [nextStatus, nextIsSigned, nextSignedDate, nextFileVersion, nowIso, params.id, params.expectedRowVersion]
       );
-
-      if (updateRes.rowCount === 0) {
-        throw new ConflictError();
-      }
-
+      if (updateRes.rowCount === 0) throw new ConflictError();
       if (params.newVersionFile) {
         await client.query(
           `INSERT INTO agreement_versions (id, agreement_id, version, file_name, note, uploaded_by, uploaded_at)
            VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-          [
-            `ver-${Date.now()}`,
-            params.id,
-            nextFileVersion,
-            params.newVersionFile.fileName,
-            params.newVersionFile.note,
-            params.newVersionFile.uploadedBy,
-            nowIso,
-          ]
+          [`ver-${Date.now()}`, params.id, nextFileVersion, params.newVersionFile.fileName, params.newVersionFile.note, params.newVersionFile.uploadedBy, nowIso]
         );
       }
-
       await insertAuditLogTx(client, params.log);
-
-      const verRes = await client.query(
-        "SELECT * FROM agreement_versions WHERE agreement_id = $1 ORDER BY version DESC",
-        [params.id]
-      );
+      const verRes = await client.query("SELECT * FROM agreement_versions WHERE agreement_id = $1 ORDER BY version DESC", [params.id]);
       const row = updateRes.rows[0];
       return {
         id: String(row.id),
@@ -887,119 +800,186 @@ class NeonRelationalRepository implements CoopHubRepository {
     await this.ensureMigratedAndSeeded();
     return withTransaction(async (client) => {
       await client.query(
-        `INSERT INTO commitments (id, agreement_id, partner_id, unit_id, title, stage, target_value, achieved_value, unit_label, evidence_note, verified, verified_by, updated_at, row_version, is_demo)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-        [
-          commitment.id,
-          commitment.agreementId,
-          commitment.partnerId,
-          commitment.unitId,
-          commitment.title,
-          commitment.stage,
-          commitment.targetValue,
-          commitment.achievedValue,
-          commitment.unitLabel,
-          commitment.evidenceNote,
-          commitment.verified,
-          commitment.verifiedBy || null,
-          commitment.updatedAt,
-          commitment.rowVersion,
-          commitment.isDemo,
-        ]
+        `INSERT INTO commitments (id, agreement_id, partner_id, unit_id, title, target_value, unit_label, updated_at, row_version, is_demo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [commitment.id, commitment.agreementId, commitment.partnerId, commitment.unitId, commitment.title, commitment.targetValue, commitment.unitLabel, commitment.updatedAt, commitment.rowVersion, commitment.isDemo]
       );
       await insertAuditLogTx(client, log);
       return commitment;
     });
   }
 
-  async updateCommitmentWithLock(params: {
-    id: string;
-    expectedRowVersion: number;
-    achievedValue?: number | null;
-    evidenceNote?: string;
-    verified?: boolean;
-    verifiedBy?: string;
-    log: AuditLog;
-  }): Promise<Commitment> {
+  async createActivity(activity: Activity, log: AuditLog): Promise<Activity> {
     await this.ensureMigratedAndSeeded();
+    const state = await this.listAllState();
+    const per = findPeriodForDate(state.periods, activity.activityDate);
+    if (per?.isLocked) {
+      throw new ConflictError(`Kỳ "${per.name}" đã chốt, không thể thêm hoạt động mới.`);
+    }
     return withTransaction(async (client) => {
-      const curRes = await client.query(
-        "SELECT * FROM commitments WHERE id = $1 FOR UPDATE",
-        [params.id]
+      await client.query(
+        `INSERT INTO activities (id, commitment_id, agreement_id, partner_id, unit_id, title, activity_date, quarter, created_by_user_id, created_at, is_demo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [activity.id, activity.commitmentId, activity.agreementId, activity.partnerId, activity.unitId, activity.title, activity.activityDate, getQuarterFromDate(activity.activityDate), activity.createdByUserId, activity.createdAt, activity.isDemo]
       );
-      if (curRes.rows.length === 0) {
-        throw new DatabaseError("Không tìm thấy cam kết.");
-      }
-      const cur = curRes.rows[0];
-      if (Number(cur.row_version) !== params.expectedRowVersion) {
-        throw new ConflictError(
-          `Cam kết "${cur.title}" vừa được người khác cập nhật. Vui lòng tải lại trước khi lưu.`
-        );
-      }
+      await insertAuditLogTx(client, log);
+      return activity;
+    });
+  }
 
-      const nextAchieved =
-        params.achievedValue !== undefined
-          ? params.achievedValue
-          : cur.achieved_value === null
-          ? null
-          : Number(cur.achieved_value);
-      const nextNote =
-        params.evidenceNote !== undefined
-          ? params.evidenceNote
-          : String(cur.evidence_note || "");
-      const nextVerified =
-        params.verified !== undefined ? params.verified : Boolean(cur.verified);
-      const nextVerifiedBy =
-        params.verified !== undefined
-          ? params.verified
-            ? params.verifiedBy || null
-            : null
-          : cur.verified_by;
+  async createEvidence(evidence: Evidence, log: AuditLog): Promise<Evidence> {
+    await this.ensureMigratedAndSeeded();
+    const state = await this.listAllState();
+    const act = state.activities.find((a) => a.id === evidence.activityId);
+    if (!act) throw new ValidationError("Không tìm thấy hoạt động liên kết.");
+    const per = findPeriodForDate(state.periods, act.activityDate);
+    if (per?.isLocked) {
+      throw new ConflictError(`Kỳ "${per.name}" đã chốt, không thể tải thêm minh chứng.`);
+    }
+    return withTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO evidences (id, activity_id, commitment_id, agreement_id, partner_id, unit_id, title, file_name, contributed_value, uploaded_by_user_id, uploaded_by_name, uploaded_at, verified, row_version, is_demo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,FALSE,1,$13)`,
+        [evidence.id, evidence.activityId, evidence.commitmentId, evidence.agreementId, evidence.partnerId, evidence.unitId, evidence.title, evidence.fileName, evidence.contributedValue, evidence.uploadedByUserId, evidence.uploadedByName, evidence.uploadedAt, evidence.isDemo]
+      );
+      await insertAuditLogTx(client, log);
+      return evidence;
+    });
+  }
+
+  async verifyEvidenceWithSoD(params: {
+    evidenceId: string;
+    expectedRowVersion: number;
+    verified: boolean;
+    actor: User;
+    log: AuditLog;
+  }): Promise<{ evidence: Evidence; partnerScores: PartnerScoreResult[] }> {
+    await this.ensureMigratedAndSeeded();
+    const state = await this.listAllState();
+    const ev = state.evidences.find((e) => e.id === params.evidenceId);
+    if (!ev) throw new DatabaseError("Không tìm thấy minh chứng.");
+    const act = state.activities.find((a) => a.id === ev.activityId);
+    const per = act ? findPeriodForDate(state.periods, act.activityDate) : undefined;
+    if (per?.isLocked) {
+      throw new ConflictError(`Kỳ "${per.name}" đã chốt, không thể thay đổi xác nhận minh chứng.`);
+    }
+    if (ev.uploadedByUserId === params.actor.id) {
+      throw new ForbiddenError("Người tải minh chứng không được tự xác nhận minh chứng của chính mình.");
+    }
+    if (params.actor.role === "DON_VI") {
+      throw new ForbiddenError("Chỉ Phòng KHCN & HTPT, Ban Giám hiệu hoặc Admin được xác nhận minh chứng.");
+    }
+
+    const updated = await withTransaction(async (client) => {
       const nowIso = new Date().toISOString();
-
-      const upd = await client.query(
-        `UPDATE commitments
-         SET achieved_value = $1,
-             evidence_note = $2,
-             verified = $3,
-             verified_by = $4,
-             row_version = row_version + 1,
-             updated_at = $5
-         WHERE id = $6 AND row_version = $7
+      const res = await client.query(
+        `UPDATE evidences
+         SET verified = $1, verified_by_user_id = $2, verified_by_name = $3, verified_at = $4, row_version = row_version + 1
+         WHERE id = $5 AND row_version = $6
          RETURNING *`,
         [
-          nextAchieved,
-          nextNote,
-          nextVerified,
-          nextVerifiedBy,
-          nowIso,
-          params.id,
+          params.verified,
+          params.verified ? params.actor.id : null,
+          params.verified ? params.actor.fullName : null,
+          params.verified ? nowIso : null,
+          params.evidenceId,
           params.expectedRowVersion,
         ]
       );
-      if (upd.rowCount === 0) {
-        throw new ConflictError();
-      }
+      if (res.rowCount === 0) throw new ConflictError("Minh chứng vừa được người khác cập nhật.");
       await insertAuditLogTx(client, params.log);
-      const row = upd.rows[0];
+      const row = res.rows[0];
       return {
         id: String(row.id),
+        activityId: String(row.activity_id),
+        commitmentId: String(row.commitment_id),
         agreementId: String(row.agreement_id),
         partnerId: String(row.partner_id),
         unitId: String(row.unit_id),
         title: String(row.title),
-        stage: row.stage,
-        targetValue: Number(row.target_value),
-        achievedValue: row.achieved_value === null ? null : Number(row.achieved_value),
-        unitLabel: String(row.unit_label),
-        evidenceNote: String(row.evidence_note || ""),
+        fileName: String(row.file_name),
+        contributedValue: Number(row.contributed_value),
+        uploadedByUserId: String(row.uploaded_by_user_id),
+        uploadedByName: String(row.uploaded_by_name),
+        uploadedAt: isoDateTime(row.uploaded_at),
         verified: Boolean(row.verified),
-        verifiedBy: row.verified_by ? String(row.verified_by) : undefined,
-        updatedAt: isoDateTime(row.updated_at),
+        verifiedByUserId: row.verified_by_user_id ? String(row.verified_by_user_id) : undefined,
+        verifiedByName: row.verified_by_name ? String(row.verified_by_name) : undefined,
+        verifiedAt: row.verified_at ? isoDateTime(row.verified_at) : undefined,
         rowVersion: Number(row.row_version),
         isDemo: Boolean(row.is_demo),
       };
     });
+
+    const refreshed = await this.listAllState();
+    return { evidence: updated, partnerScores: refreshed.partnerScores };
+  }
+
+  async saveRubricEvaluation(params: {
+    periodId: string;
+    partnerId: string;
+    dimension: "OUTCOME" | "IMPACT";
+    level: RubricLevel;
+    reason: string;
+    evidenceIds: string[];
+    actor: User;
+    log: AuditLog;
+  }): Promise<{ evaluation: RubricEvaluation; partnerScores: PartnerScoreResult[] }> {
+    await this.ensureMigratedAndSeeded();
+    const state = await this.listAllState();
+    const period = state.periods.find((p) => p.id === params.periodId);
+    if (!period) throw new ValidationError("Không tìm thấy kỳ đánh giá.");
+    if (period.isLocked) {
+      throw new ConflictError(`Kỳ "${period.name}" đã chốt, không thể chấm lại.`);
+    }
+    const partner = state.partners.find((p) => p.id === params.partnerId);
+    if (!partner) throw new ValidationError("Không tìm thấy đối tác.");
+    if (params.actor.role === "DON_VI" || params.actor.unitId === partner.unitId) {
+      throw new ForbiddenError("Người chấm không được thuộc đơn vị được chấm.");
+    }
+    if (!params.reason.trim()) {
+      throw new ValidationError("Bắt buộc nhập lý do chấm.");
+    }
+    const validEvIds = params.evidenceIds.filter((id) =>
+      state.evidences.some(
+        (e) => e.id === id && e.partnerId === params.partnerId && e.verified
+      )
+    );
+    if (validEvIds.length === 0) {
+      throw new ValidationError("Bắt buộc gắn ít nhất 1 minh chứng đã xác nhận.");
+    }
+
+    const nowIso = new Date().toISOString();
+    const evalObj: RubricEvaluation = {
+      id: `rb-${params.periodId}-${params.partnerId}-${params.dimension.toLowerCase()}`,
+      periodId: params.periodId,
+      partnerId: params.partnerId,
+      unitId: partner.unitId,
+      dimension: params.dimension,
+      level: params.level,
+      reason: params.reason.trim(),
+      evidenceIds: validEvIds,
+      scoredByUserId: params.actor.id,
+      scoredByName: params.actor.fullName,
+      scoredByUnitId: params.actor.unitId,
+      scoredAt: nowIso,
+    };
+
+    await withTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO rubric_evaluations (id, period_id, partner_id, unit_id, dimension, level, reason, evidence_ids, scored_by_user_id, scored_by_name, scored_by_unit_id, scored_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12)
+         ON CONFLICT (period_id, partner_id, dimension) DO UPDATE
+         SET level=EXCLUDED.level, reason=EXCLUDED.reason, evidence_ids=EXCLUDED.evidence_ids,
+             scored_by_user_id=EXCLUDED.scored_by_user_id, scored_by_name=EXCLUDED.scored_by_name,
+             scored_by_unit_id=EXCLUDED.scored_by_unit_id, scored_at=EXCLUDED.scored_at`,
+        [evalObj.id, evalObj.periodId, evalObj.partnerId, evalObj.unitId, evalObj.dimension, evalObj.level, evalObj.reason, JSON.stringify(evalObj.evidenceIds), evalObj.scoredByUserId, evalObj.scoredByName, evalObj.scoredByUnitId, evalObj.scoredAt]
+      );
+      await insertAuditLogTx(client, params.log);
+    });
+
+    const refreshed = await this.listAllState();
+    return { evaluation: evalObj, partnerScores: refreshed.partnerScores };
   }
 
   async updatePeriodWeights(
@@ -1008,83 +988,73 @@ class NeonRelationalRepository implements CoopHubRepository {
     log: AuditLog
   ): Promise<{ period: EvaluationPeriod; partnerScores: PartnerScoreResult[] }> {
     const check = validateWeights(weights);
-    if (!check.valid) throw new Error(check.error);
+    if (!check.valid) throw new ValidationError(check.error);
     await this.ensureMigratedAndSeeded();
 
-    return withTransaction(async (client) => {
-      const perRes = await client.query(
+    await withTransaction(async (client) => {
+      const cur = await client.query("SELECT is_locked, name FROM evaluation_periods WHERE id = $1 FOR UPDATE", [periodId]);
+      if (cur.rows.length === 0) throw new DatabaseError("Không tìm thấy kỳ đánh giá.");
+      if (Boolean(cur.rows[0].is_locked)) {
+        throw new ConflictError(`Kỳ "${cur.rows[0].name}" đã chốt, không thể thay đổi trọng số.`);
+      }
+      await client.query(
         `UPDATE evaluation_periods
-         SET weight_execution = $1, weight_output = $2, weight_impact = $3, weight_continuity = $4
-         WHERE id = $5
-         RETURNING *`,
+         SET weight_execution=$1, weight_output=$2, weight_impact=$3, weight_continuity=$4
+         WHERE id=$5`,
         [weights.execution, weights.output, weights.impact, weights.continuity, periodId]
       );
-      if (perRes.rowCount === 0) {
-        throw new DatabaseError("Không tìm thấy kỳ đánh giá.");
-      }
-
-      const scoresRes = await client.query(
-        "SELECT * FROM partner_scores WHERE period_id = $1 FOR UPDATE",
-        [periodId]
-      );
-      const nowIso = new Date().toISOString();
-      const updatedScores: PartnerScoreResult[] = [];
-
-      for (const s of scoresRes.rows) {
-        const inputs = {
-          execution: s.score_execution === null ? null : Number(s.score_execution),
-          output: s.score_output === null ? null : Number(s.score_output),
-          impact: s.score_impact === null ? null : Number(s.score_impact),
-          continuity: s.score_continuity === null ? null : Number(s.score_continuity),
-        };
-        const calc = calculatePartnerScore(inputs, weights);
-        await client.query(
-          `UPDATE partner_scores
-           SET weights_snapshot = $1::jsonb,
-               total_score = $2,
-               classification = $3,
-               classification_label = $4,
-               rationale = $5::jsonb,
-               computed_at = $6
-           WHERE id = $7`,
-          [
-            JSON.stringify(calc.weightsSnapshot),
-            calc.totalScore,
-            calc.classification,
-            calc.classificationLabel,
-            JSON.stringify(calc.rationale),
-            nowIso,
-            s.id,
-          ]
-        );
-        updatedScores.push({
-          id: String(s.id),
-          periodId,
-          partnerId: String(s.partner_id),
-          inputs,
-          weightsSnapshot: calc.weightsSnapshot,
-          totalScore: calc.totalScore,
-          classification: calc.classification,
-          classificationLabel: calc.classificationLabel,
-          rationale: calc.rationale,
-          computedAt: nowIso,
-        });
-      }
-
       await insertAuditLogTx(client, log);
-      const perRow = perRes.rows[0];
-      return {
-        period: {
-          id: String(perRow.id),
-          name: String(perRow.name),
-          startDate: isoDateOnly(perRow.start_date) || "",
-          endDate: isoDateOnly(perRow.end_date) || "",
-          weights: { ...weights },
-          isCurrent: Boolean(perRow.is_current),
-        },
-        partnerScores: updatedScores,
-      };
     });
+
+    const refreshed = await this.listAllState();
+    const period = refreshed.periods.find((p) => p.id === periodId)!;
+    return { period, partnerScores: refreshed.partnerScores };
+  }
+
+  async lockPeriod(periodId: string, actor: User, log: AuditLog): Promise<PeriodSnapshot> {
+    await this.ensureMigratedAndSeeded();
+    const state = await this.listAllState();
+    const period = state.periods.find((p) => p.id === periodId);
+    if (!period) throw new ValidationError("Không tìm thấy kỳ đánh giá.");
+    if (period.isLocked) {
+      throw new ConflictError(`Kỳ "${period.name}" đã được chốt trước đó.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const scores = state.partners.map((p) =>
+      computePartnerScoreFromChain({
+        partnerId: p.id,
+        period,
+        agreements: state.agreements,
+        commitments: state.commitments,
+        activities: state.activities,
+        evidences: state.evidences,
+        rubricEvaluations: state.rubricEvaluations,
+      })
+    );
+    const snapshot: PeriodSnapshot = {
+      periodId,
+      lockedAt: nowIso,
+      lockedBy: actor.fullName,
+      weights: { ...period.weights },
+      formulaVersion: "v2-linked-chain",
+      scores,
+    };
+
+    await withTransaction(async (client) => {
+      await client.query(
+        `UPDATE evaluation_periods SET is_locked = TRUE, locked_at = $1, locked_by = $2 WHERE id = $3`,
+        [nowIso, actor.fullName, periodId]
+      );
+      await client.query(
+        `INSERT INTO period_snapshots (period_id, locked_at, locked_by, weights, formula_version, scores)
+         VALUES ($1,$2,$3,$4::jsonb,$5,$6::jsonb)`,
+        [snapshot.periodId, snapshot.lockedAt, snapshot.lockedBy, JSON.stringify(snapshot.weights), snapshot.formulaVersion, JSON.stringify(snapshot.scores)]
+      );
+      await insertAuditLogTx(client, log);
+    });
+
+    return snapshot;
   }
 
   async saveReminders(logs: ReminderLog[], auditLog?: AuditLog): Promise<ReminderLog[]> {
@@ -1094,18 +1064,12 @@ class NeonRelationalRepository implements CoopHubRepository {
       for (const r of logs) {
         const res = await client.query(
           `INSERT INTO reminders (id, agreement_id, threshold_days, sent_at, recipient_unit_id, message)
-           VALUES ($1,$2,$3,$4,$5,$6)
-           ON CONFLICT (agreement_id, threshold_days) DO NOTHING
-           RETURNING id`,
+           VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (agreement_id, threshold_days) DO NOTHING RETURNING id`,
           [r.id, r.agreementId, r.thresholdDays, r.sentAt, r.recipientUnitId, r.message]
         );
-        if (res.rowCount && res.rowCount > 0) {
-          inserted.push(r);
-        }
+        if (res.rowCount && res.rowCount > 0) inserted.push(r);
       }
-      if (inserted.length > 0 && auditLog) {
-        await insertAuditLogTx(client, auditLog);
-      }
+      if (inserted.length > 0 && auditLog) await insertAuditLogTx(client, auditLog);
       return inserted;
     });
   }
@@ -1122,15 +1086,9 @@ class NeonRelationalRepository implements CoopHubRepository {
     const nowIso = new Date().toISOString();
     await withTransaction(async (client) => {
       await client.query(`
-        TRUNCATE TABLE
-          reminders,
-          agreement_versions,
-          commitments,
-          partner_scores,
-          agreements,
-          partners,
-          evaluation_periods,
-          audit_logs
+        TRUNCATE TABLE reminders, agreement_versions, evidences, activities, rubric_evaluations,
+                       commitments, period_snapshots, partner_scores, agreements, partners,
+                       evaluation_periods, audit_logs
         CASCADE
       `);
       await this.seedDemoTx(client);
@@ -1143,12 +1101,11 @@ class NeonRelationalRepository implements CoopHubRepository {
         action: "RESET_DEMO",
         entityType: "SYSTEM",
         entityId: "demo-store",
-        summary: `${actor.fullName} đã khôi phục dữ liệu DEMO về trạng thái ban đầu.`,
+        summary: `${actor.fullName} đã khôi phục dữ liệu DEMO.`,
         createdAt: nowIso,
       });
       await client.query(
-        `INSERT INTO system_meta (key, value, updated_at)
-         VALUES ('last_reset_at', $1, NOW())
+        `INSERT INTO system_meta (key, value, updated_at) VALUES ('last_reset_at', $1, NOW())
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
         [nowIso]
       );
@@ -1158,18 +1115,14 @@ class NeonRelationalRepository implements CoopHubRepository {
 }
 
 /* ============================================================
- * IN-MEMORY RELATIONAL ADAPTER (Chỉ dùng cho local dev / unit test
- * khi không cấu hình DATABASE_URL)
+ * IN-MEMORY RELATIONAL ADAPTER (local dev / unit tests)
  * ============================================================ */
 
 export class MemoryRelationalRepository implements CoopHubRepository {
   readonly mode = "memory-relational" as const;
   private store: CoopHubStore;
   private passwordHashes = new Map<string, string>();
-  private rateLimits = new Map<
-    string,
-    { attempts: number; windowStartMs: number; lockedUntilMs: number | null }
-  >();
+  private rateLimits = new Map<string, { attempts: number; windowStartMs: number; lockedUntilMs: number | null }>();
 
   constructor() {
     this.store = createDemoStore();
@@ -1201,11 +1154,7 @@ export class MemoryRelationalRepository implements CoopHubRepository {
     this.passwordHashes.set(userId, passwordHash);
   }
 
-  async checkLoginRateLimit(
-    key: string,
-    maxAttempts: number,
-    windowMs: number
-  ): Promise<RateLimitStatus> {
+  async checkLoginRateLimit(key: string, maxAttempts: number, windowMs: number): Promise<RateLimitStatus> {
     const entry = this.rateLimits.get(key);
     if (!entry) return { allowed: true, attempts: 0, retryAfterSeconds: 0 };
     const now = Date.now();
@@ -1216,9 +1165,7 @@ export class MemoryRelationalRepository implements CoopHubRepository {
         retryAfterSeconds: Math.max(1, Math.ceil((entry.lockedUntilMs - now) / 1000)),
       };
     }
-    if (now - entry.windowStartMs > windowMs) {
-      return { allowed: true, attempts: 0, retryAfterSeconds: 0 };
-    }
+    if (now - entry.windowStartMs > windowMs) return { allowed: true, attempts: 0, retryAfterSeconds: 0 };
     return {
       allowed: entry.attempts < maxAttempts,
       attempts: entry.attempts,
@@ -1226,11 +1173,7 @@ export class MemoryRelationalRepository implements CoopHubRepository {
     };
   }
 
-  async recordFailedLogin(
-    key: string,
-    maxAttempts: number,
-    windowMs: number
-  ): Promise<RateLimitStatus> {
+  async recordFailedLogin(key: string, maxAttempts: number, windowMs: number): Promise<RateLimitStatus> {
     const now = Date.now();
     const prev = this.rateLimits.get(key);
     let attempts = 1;
@@ -1279,9 +1222,7 @@ export class MemoryRelationalRepository implements CoopHubRepository {
     const ag = this.store.agreements.find((a) => a.id === params.id);
     if (!ag) throw new DatabaseError("Không tìm thấy thỏa thuận.");
     if (ag.rowVersion !== params.expectedRowVersion) {
-      throw new ConflictError(
-        `Thỏa thuận ${ag.code} vừa được người dùng khác cập nhật (phiên bản hiện tại: ${ag.rowVersion}). Vui lòng tải lại trước khi lưu.`
-      );
+      throw new ConflictError(`Thỏa thuận ${ag.code} vừa được người khác cập nhật.`);
     }
     if (params.nextStatus) ag.status = params.nextStatus;
     if (params.marksSigned) {
@@ -1317,32 +1258,116 @@ export class MemoryRelationalRepository implements CoopHubRepository {
     return commitment;
   }
 
-  async updateCommitmentWithLock(params: {
-    id: string;
+  async createActivity(activity: Activity, log: AuditLog): Promise<Activity> {
+    const per = findPeriodForDate(this.store.periods, activity.activityDate);
+    if (per?.isLocked) {
+      throw new ConflictError(`Kỳ "${per.name}" đã chốt, không thể thêm hoạt động.`);
+    }
+    this.store.activities.unshift(activity);
+    this.store.auditLogs.unshift(log);
+    return activity;
+  }
+
+  async createEvidence(evidence: Evidence, log: AuditLog): Promise<Evidence> {
+    const act = this.store.activities.find((a) => a.id === evidence.activityId);
+    if (!act) throw new ValidationError("Không tìm thấy hoạt động liên kết.");
+    const per = findPeriodForDate(this.store.periods, act.activityDate);
+    if (per?.isLocked) {
+      throw new ConflictError(`Kỳ "${per.name}" đã chốt, không thể thêm minh chứng.`);
+    }
+    this.store.evidences.unshift(evidence);
+    this.store.auditLogs.unshift(log);
+    return evidence;
+  }
+
+  async verifyEvidenceWithSoD(params: {
+    evidenceId: string;
     expectedRowVersion: number;
-    achievedValue?: number | null;
-    evidenceNote?: string;
-    verified?: boolean;
-    verifiedBy?: string;
+    verified: boolean;
+    actor: User;
     log: AuditLog;
-  }): Promise<Commitment> {
-    const cm = this.store.commitments.find((c) => c.id === params.id);
-    if (!cm) throw new DatabaseError("Không tìm thấy cam kết.");
-    if (cm.rowVersion !== params.expectedRowVersion) {
-      throw new ConflictError(
-        `Cam kết "${cm.title}" vừa được người khác cập nhật. Vui lòng tải lại trước khi lưu.`
-      );
+  }): Promise<{ evidence: Evidence; partnerScores: PartnerScoreResult[] }> {
+    const ev = this.store.evidences.find((e) => e.id === params.evidenceId);
+    if (!ev) throw new DatabaseError("Không tìm thấy minh chứng.");
+    const act = this.store.activities.find((a) => a.id === ev.activityId);
+    const per = act ? findPeriodForDate(this.store.periods, act.activityDate) : undefined;
+    if (per?.isLocked) {
+      throw new ConflictError(`Kỳ "${per.name}" đã chốt, không thể xác nhận minh chứng.`);
     }
-    if (params.achievedValue !== undefined) cm.achievedValue = params.achievedValue;
-    if (params.evidenceNote !== undefined) cm.evidenceNote = params.evidenceNote;
-    if (params.verified !== undefined) {
-      cm.verified = params.verified;
-      cm.verifiedBy = params.verified ? params.verifiedBy : undefined;
+    if (ev.uploadedByUserId === params.actor.id) {
+      throw new ForbiddenError("Người tải minh chứng không được tự xác nhận minh chứng của chính mình.");
     }
-    cm.rowVersion += 1;
-    cm.updatedAt = new Date().toISOString();
+    if (params.actor.role === "DON_VI") {
+      throw new ForbiddenError("Chỉ Phòng KHCN & HTPT, Ban Giám hiệu hoặc Admin được xác nhận minh chứng.");
+    }
+    if (ev.rowVersion !== params.expectedRowVersion) {
+      throw new ConflictError("Minh chứng vừa được người khác cập nhật.");
+    }
+    ev.verified = params.verified;
+    ev.verifiedByUserId = params.verified ? params.actor.id : undefined;
+    ev.verifiedByName = params.verified ? params.actor.fullName : undefined;
+    ev.verifiedAt = params.verified ? new Date().toISOString() : undefined;
+    ev.rowVersion += 1;
     this.store.auditLogs.unshift(params.log);
-    return structuredClone(cm);
+
+    const currentPeriod = this.store.periods.find((p) => p.isCurrent) || this.store.periods[0];
+    const scores = currentPeriod ? recomputeScoresForPeriod(this.store, currentPeriod) : [];
+    return { evidence: structuredClone(ev), partnerScores: structuredClone(scores) };
+  }
+
+  async saveRubricEvaluation(params: {
+    periodId: string;
+    partnerId: string;
+    dimension: "OUTCOME" | "IMPACT";
+    level: RubricLevel;
+    reason: string;
+    evidenceIds: string[];
+    actor: User;
+    log: AuditLog;
+  }): Promise<{ evaluation: RubricEvaluation; partnerScores: PartnerScoreResult[] }> {
+    const period = this.store.periods.find((p) => p.id === params.periodId);
+    if (!period) throw new ValidationError("Không tìm thấy kỳ đánh giá.");
+    if (period.isLocked) {
+      throw new ConflictError(`Kỳ "${period.name}" đã chốt, không thể chấm lại.`);
+    }
+    const partner = this.store.partners.find((p) => p.id === params.partnerId);
+    if (!partner) throw new ValidationError("Không tìm thấy đối tác.");
+    if (params.actor.role === "DON_VI" || params.actor.unitId === partner.unitId) {
+      throw new ForbiddenError("Người chấm không được thuộc đơn vị được chấm.");
+    }
+    if (!params.reason.trim()) {
+      throw new ValidationError("Bắt buộc nhập lý do chấm.");
+    }
+    const validEvIds = params.evidenceIds.filter((id) =>
+      this.store.evidences.some((e) => e.id === id && e.partnerId === params.partnerId && e.verified)
+    );
+    if (validEvIds.length === 0) {
+      throw new ValidationError("Bắt buộc gắn ít nhất 1 minh chứng đã xác nhận.");
+    }
+
+    const evalObj: RubricEvaluation = {
+      id: `rb-${params.periodId}-${params.partnerId}-${params.dimension.toLowerCase()}`,
+      periodId: params.periodId,
+      partnerId: params.partnerId,
+      unitId: partner.unitId,
+      dimension: params.dimension,
+      level: params.level,
+      reason: params.reason.trim(),
+      evidenceIds: validEvIds,
+      scoredByUserId: params.actor.id,
+      scoredByName: params.actor.fullName,
+      scoredByUnitId: params.actor.unitId,
+      scoredAt: new Date().toISOString(),
+    };
+    this.store.rubricEvaluations = [
+      ...this.store.rubricEvaluations.filter(
+        (r) => !(r.periodId === params.periodId && r.partnerId === params.partnerId && r.dimension === params.dimension)
+      ),
+      evalObj,
+    ];
+    this.store.auditLogs.unshift(params.log);
+    const scores = recomputeScoresForPeriod(this.store, period);
+    return { evaluation: structuredClone(evalObj), partnerScores: structuredClone(scores) };
   }
 
   async updatePeriodWeights(
@@ -1350,36 +1375,46 @@ export class MemoryRelationalRepository implements CoopHubRepository {
     weights: ScoreWeights,
     log: AuditLog
   ): Promise<{ period: EvaluationPeriod; partnerScores: PartnerScoreResult[] }> {
+    const check = validateWeights(weights);
+    if (!check.valid) throw new ValidationError(check.error);
     const period = this.store.periods.find((p) => p.id === periodId);
     if (!period) throw new DatabaseError("Không tìm thấy kỳ đánh giá.");
+    if (period.isLocked) {
+      throw new ConflictError(`Kỳ "${period.name}" đã chốt, không thể thay đổi trọng số.`);
+    }
     period.weights = { ...weights };
-    const nowIso = new Date().toISOString();
-    this.store.partnerScores = this.store.partnerScores.map((sc) => {
-      if (sc.periodId !== periodId) return sc;
-      const calc = calculatePartnerScore(sc.inputs, weights);
-      return {
-        ...sc,
-        weightsSnapshot: calc.weightsSnapshot,
-        totalScore: calc.totalScore,
-        classification: calc.classification,
-        classificationLabel: calc.classificationLabel,
-        rationale: calc.rationale,
-        computedAt: nowIso,
-      };
-    });
+    const scores = recomputeScoresForPeriod(this.store, period);
     this.store.auditLogs.unshift(log);
-    return {
-      period: structuredClone(period),
-      partnerScores: structuredClone(
-        this.store.partnerScores.filter((s) => s.periodId === periodId)
-      ),
+    return { period: structuredClone(period), partnerScores: structuredClone(scores) };
+  }
+
+  async lockPeriod(periodId: string, actor: User, log: AuditLog): Promise<PeriodSnapshot> {
+    const period = this.store.periods.find((p) => p.id === periodId);
+    if (!period) throw new ValidationError("Không tìm thấy kỳ đánh giá.");
+    if (period.isLocked) throw new ConflictError(`Kỳ "${period.name}" đã được chốt.`);
+    const nowIso = new Date().toISOString();
+    const scores = recomputeScoresForPeriod(this.store, period);
+    period.isLocked = true;
+    period.lockedAt = nowIso;
+    period.lockedBy = actor.fullName;
+    const snapshot: PeriodSnapshot = {
+      periodId,
+      lockedAt: nowIso,
+      lockedBy: actor.fullName,
+      weights: { ...period.weights },
+      formulaVersion: "v2-linked-chain",
+      scores: structuredClone(scores),
     };
+    this.store.periodSnapshots = [
+      ...this.store.periodSnapshots.filter((s) => s.periodId !== periodId),
+      snapshot,
+    ];
+    this.store.auditLogs.unshift(log);
+    return structuredClone(snapshot);
   }
 
   async saveReminders(logs: ReminderLog[], auditLog?: AuditLog): Promise<ReminderLog[]> {
-    const keys = new Set(
-      this.store.reminders.map((r) => `${r.agreementId}:${r.thresholdDays}`)
-    );
+    const keys = new Set(this.store.reminders.map((r) => `${r.agreementId}:${r.thresholdDays}`));
     const created: ReminderLog[] = [];
     for (const r of logs) {
       const k = `${r.agreementId}:${r.thresholdDays}`;
@@ -1388,9 +1423,7 @@ export class MemoryRelationalRepository implements CoopHubRepository {
       this.store.reminders.unshift(r);
       created.push(r);
     }
-    if (created.length > 0 && auditLog) {
-      this.store.auditLogs.unshift(auditLog);
-    }
+    if (created.length > 0 && auditLog) this.store.auditLogs.unshift(auditLog);
     return created;
   }
 
@@ -1411,7 +1444,7 @@ export class MemoryRelationalRepository implements CoopHubRepository {
       action: "RESET_DEMO",
       entityType: "SYSTEM",
       entityId: "demo-store",
-      summary: `${actor.fullName} đã khôi phục dữ liệu DEMO về trạng thái ban đầu.`,
+      summary: `${actor.fullName} đã khôi phục dữ liệu DEMO.`,
       createdAt: nowIso,
     });
     return nowIso;
