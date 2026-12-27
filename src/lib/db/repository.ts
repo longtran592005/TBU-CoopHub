@@ -1,6 +1,6 @@
 import { Pool, PoolClient } from "@neondatabase/serverless";
 import { createDemoStore, getDemoUserPasswordFromEnv } from "../demo-data";
-import { ConflictError, DatabaseError, ForbiddenError, ValidationError } from "../errors";
+import { ConflictError, DatabaseError, ForbiddenError, isAppError, ValidationError } from "../errors";
 import {
   deletePrivateEvidenceFileMemory,
   savePrivateEvidenceFileMemory,
@@ -173,12 +173,7 @@ async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promi
     return result;
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
-    if (
-      err instanceof ConflictError ||
-      err instanceof DatabaseError ||
-      err instanceof ForbiddenError ||
-      err instanceof ValidationError
-    ) {
+    if (isAppError(err)) {
       throw err;
     }
     console.error("[TBU CoopHub][Neon Transaction Error]:", err);

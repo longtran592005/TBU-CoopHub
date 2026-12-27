@@ -46,6 +46,35 @@ export class DatabaseError extends AppError {
   }
 }
 
+const KNOWN_ERROR_STATUS_BY_NAME: Record<string, { status: number; code: string }> = {
+  UnauthorizedError: { status: 401, code: "UNAUTHORIZED" },
+  ForbiddenError: { status: 403, code: "FORBIDDEN" },
+  NotFoundError: { status: 404, code: "NOT_FOUND" },
+  ConflictError: { status: 409, code: "CONFLICT" },
+  ValidationError: { status: 400, code: "VALIDATION_ERROR" },
+  DatabaseError: { status: 503, code: "DATABASE_ERROR" },
+};
+
+export function isAppError(err: unknown): err is AppError {
+  if (err instanceof AppError) return true;
+  if (err && typeof err === "object") {
+    const candidate = err as { status?: unknown; code?: unknown; name?: unknown; message?: unknown };
+    if (
+      typeof candidate.status === "number" &&
+      candidate.status >= 400 &&
+      candidate.status < 600 &&
+      typeof candidate.code === "string" &&
+      typeof candidate.message === "string"
+    ) {
+      return true;
+    }
+    if (typeof candidate.name === "string" && candidate.name in KNOWN_ERROR_STATUS_BY_NAME) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function getErrorPayload(err: unknown): {
   status: number;
   body: { error: string; code: string };
@@ -55,6 +84,31 @@ export function getErrorPayload(err: unknown): {
       status: err.status,
       body: { error: err.message, code: err.code },
     };
+  }
+  if (err && typeof err === "object") {
+    const candidate = err as { status?: unknown; code?: unknown; name?: unknown; message?: unknown };
+    if (
+      typeof candidate.status === "number" &&
+      candidate.status >= 400 &&
+      candidate.status < 600 &&
+      typeof candidate.code === "string" &&
+      typeof candidate.message === "string"
+    ) {
+      return {
+        status: candidate.status,
+        body: { error: candidate.message, code: candidate.code },
+      };
+    }
+    if (typeof candidate.name === "string" && candidate.name in KNOWN_ERROR_STATUS_BY_NAME) {
+      const mapped = KNOWN_ERROR_STATUS_BY_NAME[candidate.name];
+      return {
+        status: mapped.status,
+        body: {
+          error: typeof candidate.message === "string" ? candidate.message : "Đã xảy ra lỗi.",
+          code: mapped.code,
+        },
+      };
+    }
   }
   console.error("[TBU CoopHub] Lỗi không xác định:", err);
   return {
