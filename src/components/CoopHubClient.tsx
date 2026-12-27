@@ -227,9 +227,9 @@ export function CoopHubClient() {
   );
 
   return (
-    <div className="flex min-h-screen w-full overflow-x-hidden bg-[#F4F8FC] text-[#0E243E]">
-      {/* Sidebar desktop */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-[#DCE6F2] lg:block">
+    <div className="flex min-h-screen w-full overflow-x-clip bg-[#F4F8FC] text-[#0E243E]">
+      {/* Sidebar desktop — cố định luôn hiển thị khi cuộn trang */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden h-screen w-64 shrink-0 border-r border-[#DCE6F2] bg-white lg:block">
         {sidebarContent}
       </aside>
 
@@ -249,7 +249,7 @@ export function CoopHubClient() {
       ) : null}
 
       {/* Main area */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
         <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[#DCE6F2] bg-white/95 px-4 py-3 backdrop-blur sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
