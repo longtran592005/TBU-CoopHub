@@ -85,12 +85,14 @@ export function ScoringView({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         id: cm.id,
+        expectedRowVersion: cm.rowVersion,
         verified: !cm.verified,
       }),
     });
     const data = await res.json();
     if (!res.ok) {
       onToast(data.error || "Bạn không có quyền xác nhận minh chứng.", "error");
+      if (res.status === 409) await onRefresh();
       return;
     }
     onToast(cm.verified ? "Đã bỏ xác nhận minh chứng." : "Đã xác nhận minh chứng.");

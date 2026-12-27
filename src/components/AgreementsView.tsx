@@ -77,27 +77,32 @@ export function AgreementsView({
   const getUnitName = (id: string) =>
     units.find((u) => u.id === id)?.shortName || id;
 
-  async function handleTransition(id: string, targetStatus: AgreementStatus, label: string) {
-    const res = await fetch(`/api/agreements/${id}`, {
+  async function handleTransition(ag: Agreement, targetStatus: AgreementStatus, label: string) {
+    const res = await fetch(`/api/agreements/${ag.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ targetStatus }),
+      body: JSON.stringify({
+        targetStatus,
+        expectedRowVersion: ag.rowVersion,
+      }),
     });
     const data = await res.json();
     if (!res.ok) {
       onToast(data.error || "Không thể chuyển trạng thái.", "error");
+      if (res.status === 409) await onRefresh();
       return;
     }
     onToast(`Đã thực hiện: ${label}.`);
     await onRefresh();
   }
 
-  async function handleUploadVersion(id: string) {
+  async function handleUploadVersion(ag: Agreement) {
     if (!newFileName.trim()) return;
-    const res = await fetch(`/api/agreements/${id}`, {
+    const res = await fetch(`/api/agreements/${ag.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        expectedRowVersion: ag.rowVersion,
         newFileName: newFileName.trim(),
         note: "Bổ sung phiên bản tài liệu mới",
       }),
@@ -105,6 +110,7 @@ export function AgreementsView({
     const data = await res.json();
     if (!res.ok) {
       onToast(data.error || "Không thể thêm phiên bản.", "error");
+      if (res.status === 409) await onRefresh();
       return;
     }
     setNewFileName("");
@@ -385,7 +391,7 @@ export function AgreementsView({
                         key={rule.to}
                         type="button"
                         onClick={() =>
-                          handleTransition(selected.id, rule.to, rule.label)
+                          handleTransition(selected, rule.to, rule.label)
                         }
                         className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                           rule.to === "TU_CHOI"
@@ -399,7 +405,7 @@ export function AgreementsView({
                   </div>
                 ) : (
                   <p className="text-xs text-[#647C99]">
-                    Vai trò hiện tại không có thao tác chuyển bước tiếp theo. Bạn có thể chuyển tài khoản DEMO ở góc trên để đi trọn luồng 3 vai trò.
+                    Vai trò hiện tại không có thao tác chuyển bước tiếp theo. Để kiểm thử vai trò khác, hãy đăng xuất và đăng nhập bằng tài khoản tương ứng.
                   </p>
                 )}
               </div>
@@ -444,7 +450,7 @@ export function AgreementsView({
                   />
                   <button
                     type="button"
-                    onClick={() => handleUploadVersion(selected.id)}
+                    onClick={() => handleUploadVersion(selected)}
                     className="rounded-xl border border-[#C9DDF4] bg-[#F2F7FD] px-3 py-2 text-xs font-semibold text-[#1B5AA6] hover:bg-[#E4EFFC]"
                   >
                     Thêm phiên bản

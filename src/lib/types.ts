@@ -97,6 +97,7 @@ export interface Agreement {
   summary: string;
   createdBy: string;
   updatedAt: string;
+  rowVersion: number;
   versions: AgreementVersion[];
   isDemo: boolean;
 }
@@ -124,6 +125,7 @@ export interface Commitment {
   verified: boolean;
   verifiedBy?: string;
   updatedAt: string;
+  rowVersion: number;
   isDemo: boolean;
 }
 

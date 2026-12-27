@@ -7,6 +7,7 @@ import {
   Building2,
   FileSignature,
   LayoutDashboard,
+  LogOut,
   Menu,
   ScrollText,
   Sparkles,
@@ -31,6 +32,7 @@ import { ScoringView } from "./ScoringView";
 import { AiAssistantView } from "./AiAssistantView";
 import { AuditAndGuideView } from "./AuditAndGuideView";
 import { FloatingAiChat } from "./FloatingAiChat";
+import { LoginView } from "./LoginView";
 
 type TabKey =
   | "dashboard"
@@ -42,7 +44,6 @@ type TabKey =
 
 interface ApiState {
   currentUser: User;
-  demoUsers: User[];
   units: Unit[];
   partners: Partner[];
   agreements: Agreement[];
@@ -54,7 +55,7 @@ interface ApiState {
   auditLogs: AuditLog[];
   lastResetAt: string;
   aiProvider: string;
-  storageMode?: "neon-postgres" | "memory-demo";
+  storageMode?: "neon-postgres" | "memory-relational";
 }
 
 const NAV_ITEMS: Array<{
@@ -74,6 +75,8 @@ const NAV_ITEMS: Array<{
 export function CoopHubClient() {
   const [data, setData] = useState<ApiState | null>(null);
   const [loading, setLoading] = useState(true);
+  const [unauthenticated, setUnauthenticated] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>("dashboard");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; tone: "ok" | "error" } | null>(null);
@@ -82,43 +85,76 @@ export function CoopHubClient() {
     setToast({ message, tone });
     setTimeout(() => {
       setToast((prev) => (prev?.message === message ? null : prev));
-    }, 3800);
+    }, 4500);
   }, []);
 
   const fetchState = useCallback(async () => {
     const res = await fetch("/api/state", { cache: "no-store" });
-    if (!res.ok) throw new Error("Không tải được dữ liệu hệ thống.");
-    const json = (await res.json()) as ApiState;
-    setData(json);
+    if (res.status === 401) {
+      setData(null);
+      setUnauthenticated(true);
+      setServerError(null);
+      return;
+    }
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = json.error || "Không tải được dữ liệu từ máy chủ.";
+      setServerError(msg);
+      throw new Error(msg);
+    }
+    setUnauthenticated(false);
+    setServerError(null);
+    setData(json as ApiState);
   }, []);
 
   useEffect(() => {
     fetchState()
-      .catch(() => showToast("Không thể kết nối máy chủ.", "error"))
+      .catch((err) => showToast(err instanceof Error ? err.message : "Không thể kết nối máy chủ.", "error"))
       .finally(() => setLoading(false));
   }, [fetchState, showToast]);
 
-  async function switchDemoUser(userId: string) {
-    const res = await fetch("/api/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId }),
-    });
-    if (!res.ok) {
-      showToast("Không thể đổi vai trò DEMO.", "error");
-      return;
-    }
-    const json = await res.json();
-    await fetchState();
-    showToast(`Đã chuyển sang tài khoản: ${json.currentUser.fullName}`);
+  async function handleLogout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setData(null);
+    setUnauthenticated(true);
+    showToast("Đã đăng xuất.");
   }
 
-  if (loading || !data) {
+  if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#F5F8FC] p-6">
         <div className="rounded-2xl border border-[#DCE6F2] bg-white px-8 py-6 text-center">
           <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-[#DCE6F2] border-t-[#1B5AA6]" />
-          <p className="text-sm font-medium text-[#0F2744]">Đang tải TBU CoopHub...</p>
+          <p className="text-sm font-medium text-[#0F2744]">Đang kiểm tra phiên đăng nhập...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (unauthenticated) {
+    return <LoginView onSuccess={fetchState} />;
+  }
+
+  if (serverError || !data) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F5F8FC] p-6">
+        <div className="max-w-md rounded-2xl border border-[#F3CCC8] bg-white p-6 text-center">
+          <h2 className="text-base font-semibold text-[#9B2F24]">
+            Lỗi kết nối hệ thống
+          </h2>
+          <p className="mt-2 text-sm text-[#435B78]">
+            {serverError || "Không tải được dữ liệu."}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              fetchState().finally(() => setLoading(false));
+            }}
+            className="mt-4 rounded-xl bg-[#1B5AA6] px-4 py-2 text-sm font-medium text-white hover:bg-[#154988]"
+          >
+            Thử lại
+          </button>
         </div>
       </div>
     );
@@ -260,21 +296,20 @@ export function CoopHubClient() {
               ) : null}
             </button>
 
-            <label className="sr-only" htmlFor="demo-role-select">
-              Chuyển tài khoản DEMO
-            </label>
-            <select
-              id="demo-role-select"
-              value={data.currentUser.id}
-              onChange={(e) => switchDemoUser(e.target.value)}
-              className="max-w-[210px] rounded-xl border border-[#C9DDF4] bg-[#F2F7FD] px-3 py-1.5 text-xs font-medium text-[#154A8A] focus:border-[#1B5AA6] focus:outline-none sm:max-w-none sm:text-sm"
+            <div className="hidden text-right sm:block">
+              <p className="text-xs font-semibold text-[#0F2744]">
+                {data.currentUser.fullName}
+              </p>
+              <p className="text-[11px] text-[#5A7290]">{data.currentUser.email}</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#DCE6F2] bg-white px-3 py-1.5 text-xs font-medium text-[#435B78] transition hover:border-[#BFD4EC] hover:bg-[#F2F7FD] hover:text-[#0F2744]"
             >
-              {data.demoUsers.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.roleLabel} — {u.fullName.replace(" (DEMO)", "")}
-                </option>
-              ))}
-            </select>
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Đăng xuất</span>
+            </button>
           </div>
         </header>
 

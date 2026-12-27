@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getCurrentUser } from "@/lib/auth";
-import { filterVisibleRecords } from "@/lib/rbac";
-import { addAuditLog, loadStore, saveStore } from "@/lib/store";
+import { requireAuth } from "@/lib/auth";
+import { getRepository } from "@/lib/db/repository";
+import { getErrorPayload } from "@/lib/errors";
+import { canViewRecord, filterVisibleRecords } from "@/lib/rbac";
 
 const createAgreementSchema = z.object({
   code: z.string().min(3).max(40),
@@ -15,71 +16,93 @@ const createAgreementSchema = z.object({
 });
 
 export async function GET() {
-  const user = await getCurrentUser();
-  const store = await loadStore();
-  return NextResponse.json({
-    agreements: filterVisibleRecords(user, store.agreements),
-  });
+  try {
+    const user = await requireAuth();
+    const store = await getRepository().listAllState();
+    return NextResponse.json({
+      agreements: filterVisibleRecords(user, store.agreements),
+    });
+  } catch (err) {
+    const { status, body } = getErrorPayload(err);
+    return NextResponse.json(body, { status });
+  }
 }
 
 export async function POST(req: Request) {
-  const user = await getCurrentUser();
-  const json = await req.json().catch(() => null);
-  const parsed = createAgreementSchema.safeParse(json);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Dữ liệu thỏa thuận chưa hợp lệ." },
-      { status: 400 }
-    );
+  try {
+    const user = await requireAuth();
+    const json = await req.json().catch(() => null);
+    const parsed = createAgreementSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Dữ liệu thỏa thuận chưa hợp lệ." },
+        { status: 400 }
+      );
+    }
+
+    const repo = getRepository();
+    const store = await repo.listAllState();
+    const partner = store.partners.find((p) => p.id === parsed.data.partnerId);
+    if (!partner) {
+      return NextResponse.json({ error: "Không tìm thấy đối tác." }, { status: 404 });
+    }
+    if (!canViewRecord(user, partner)) {
+      return NextResponse.json(
+        { error: "Bạn không có quyền tạo thỏa thuận cho đối tác hạn chế của đơn vị khác." },
+        { status: 403 }
+      );
+    }
+
+    const now = new Date().toISOString();
+    const id = `ag-${Date.now()}`;
+    const agreement = {
+      id,
+      code: parsed.data.code.trim(),
+      title: parsed.data.title.trim(),
+      partnerId: partner.id,
+      unitId: user.role === "DON_VI" ? user.unitId : partner.unitId,
+      accessLevel: parsed.data.accessLevel,
+      status: "NHAP" as const,
+      signedDate: null,
+      expiryDate: parsed.data.expiryDate || null,
+      isSigned: false,
+      version: 1,
+      rowVersion: 1,
+      summary: parsed.data.summary,
+      createdBy: user.id,
+      updatedAt: now,
+      isDemo: true,
+      versions: parsed.data.fileName
+        ? [
+            {
+              id: `ver-${Date.now()}`,
+              agreementId: id,
+              version: 1,
+              fileName: parsed.data.fileName,
+              note: "Bản đính kèm khởi tạo",
+              uploadedBy: user.fullName,
+              uploadedAt: now,
+            },
+          ]
+        : [],
+    };
+
+    const created = await repo.createAgreement(agreement, {
+      id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      actorId: user.id,
+      actorName: user.fullName,
+      actorRole: user.role,
+      actorUnitId: user.unitId,
+      action: "CREATE_AGREEMENT",
+      entityType: "AGREEMENT",
+      entityId: agreement.id,
+      summary: `Tạo bản nháp thỏa thuận ${agreement.code}: ${agreement.title}.`,
+      createdAt: now,
+    });
+
+    return NextResponse.json({ agreement: created }, { status: 201 });
+  } catch (err) {
+    const { status, body } = getErrorPayload(err);
+    return NextResponse.json(body, { status });
   }
-
-  const store = await loadStore();
-  const partner = store.partners.find((p) => p.id === parsed.data.partnerId);
-  if (!partner) {
-    return NextResponse.json({ error: "Không tìm thấy đối tác." }, { status: 404 });
-  }
-
-  const now = new Date().toISOString();
-  const id = `ag-${Date.now()}`;
-  const agreement = {
-    id,
-    code: parsed.data.code.trim(),
-    title: parsed.data.title.trim(),
-    partnerId: partner.id,
-    unitId: user.role === "DON_VI" ? user.unitId : partner.unitId,
-    accessLevel: parsed.data.accessLevel,
-    status: "NHAP" as const,
-    signedDate: null,
-    expiryDate: parsed.data.expiryDate || null,
-    isSigned: false,
-    version: 1,
-    summary: parsed.data.summary,
-    createdBy: user.id,
-    updatedAt: now,
-    isDemo: true,
-    versions: parsed.data.fileName
-      ? [
-          {
-            id: `ver-${Date.now()}`,
-            agreementId: id,
-            version: 1,
-            fileName: parsed.data.fileName,
-            note: "Bản đính kèm khởi tạo",
-            uploadedBy: user.fullName,
-            uploadedAt: now,
-          },
-        ]
-      : [],
-  };
-
-  store.agreements.unshift(agreement);
-  addAuditLog(user, {
-    action: "CREATE_AGREEMENT",
-    entityType: "AGREEMENT",
-    entityId: agreement.id,
-    summary: `Tạo bản nháp thỏa thuận ${agreement.code}: ${agreement.title}.`,
-  }, store);
-  await saveStore(store);
-
-  return NextResponse.json({ agreement }, { status: 201 });
 }

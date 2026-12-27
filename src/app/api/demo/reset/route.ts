@@ -1,20 +1,26 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { requireAuth } from "@/lib/auth";
+import { getRepository } from "@/lib/db/repository";
+import { getErrorPayload } from "@/lib/errors";
 import { canResetDemo } from "@/lib/rbac";
-import { resetStoreAsync } from "@/lib/store";
 
 export async function POST() {
-  const user = await getCurrentUser();
-  if (!canResetDemo(user)) {
-    return NextResponse.json(
-      { error: "Chỉ Quản trị viên (ADMIN) mới được khôi phục dữ liệu DEMO." },
-      { status: 403 }
-    );
-  }
+  try {
+    const user = await requireAuth();
+    if (!canResetDemo(user)) {
+      return NextResponse.json(
+        { error: "Chỉ Quản trị viên (ADMIN) mới được khôi phục dữ liệu DEMO." },
+        { status: 403 }
+      );
+    }
 
-  const fresh = await resetStoreAsync(user);
-  return NextResponse.json({
-    ok: true,
-    lastResetAt: fresh.lastResetAt,
-  });
+    const lastResetAt = await getRepository().resetDemoData(user);
+    return NextResponse.json({
+      ok: true,
+      lastResetAt,
+    });
+  } catch (err) {
+    const { status, body } = getErrorPayload(err);
+    return NextResponse.json(body, { status });
+  }
 }

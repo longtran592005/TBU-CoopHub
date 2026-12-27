@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getCurrentUser } from "@/lib/auth";
+import { requireAuth } from "@/lib/auth";
+import { getRepository } from "@/lib/db/repository";
+import { getErrorPayload } from "@/lib/errors";
 import { canViewRecord } from "@/lib/rbac";
-import { addAuditLog, loadStore, saveStore } from "@/lib/store";
 import { canDeleteAgreement, canTransitionAgreement } from "@/lib/workflow";
 
 const patchSchema = z.object({
+  expectedRowVersion: z.number().int().positive("Thiếu expectedRowVersion để kiểm tra đồng thời."),
   targetStatus: z
     .enum(["NHAP", "DE_XUAT", "THAM_DINH", "HIEU_LUC", "TU_CHOI", "GIA_HAN", "HET_HAN"])
     .optional(),
@@ -17,109 +19,119 @@ export async function PATCH(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { id } = await context.params;
-  const user = await getCurrentUser();
-  const store = await loadStore();
-  const ag = store.agreements.find((a) => a.id === id);
+  try {
+    const { id } = await context.params;
+    const user = await requireAuth();
+    const repo = getRepository();
+    const store = await repo.listAllState();
+    const ag = store.agreements.find((a) => a.id === id);
 
-  if (!ag) {
-    return NextResponse.json({ error: "Không tìm thấy thỏa thuận." }, { status: 404 });
-  }
+    if (!ag) {
+      return NextResponse.json({ error: "Không tìm thấy thỏa thuận." }, { status: 404 });
+    }
 
-  if (!canViewRecord(user, ag)) {
-    return NextResponse.json(
-      { error: "Bạn không có quyền truy cập thỏa thuận hạn chế của đơn vị khác." },
-      { status: 403 }
-    );
-  }
+    if (!canViewRecord(user, ag)) {
+      return NextResponse.json(
+        { error: "Bạn không có quyền truy cập thỏa thuận hạn chế của đơn vị khác." },
+        { status: 403 }
+      );
+    }
 
-  const json = await req.json().catch(() => null);
-  const parsed = patchSchema.safeParse(json);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Yêu cầu không hợp lệ." }, { status: 400 });
-  }
+    const json = await req.json().catch(() => null);
+    const parsed = patchSchema.safeParse(json);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Yêu cầu không hợp lệ." },
+        { status: 400 }
+      );
+    }
 
-  // Thêm phiên bản tệp mới
-  if (parsed.data.newFileName) {
-    const nextVersion = ag.version + 1;
-    ag.version = nextVersion;
-    ag.versions.unshift({
-      id: `ver-${Date.now()}`,
-      agreementId: ag.id,
-      version: nextVersion,
-      fileName: parsed.data.newFileName,
-      note: parsed.data.note || "Cập nhật phiên bản tài liệu",
-      uploadedBy: user.fullName,
-      uploadedAt: new Date().toISOString(),
+    let marksSigned = false;
+    if (parsed.data.targetStatus) {
+      const check = canTransitionAgreement(user, ag, parsed.data.targetStatus);
+      if (!check.allowed) {
+        return NextResponse.json({ error: check.reason }, { status: 403 });
+      }
+      marksSigned = Boolean(check.rule?.marksSigned);
+    }
+
+    const summary = parsed.data.targetStatus
+      ? `Chuyển trạng thái ${ag.code}: ${ag.status} → ${parsed.data.targetStatus}${
+          parsed.data.note ? ` (${parsed.data.note})` : ""
+        }.`
+      : `Tải lên phiên bản mới cho thỏa thuận ${ag.code} (${parsed.data.newFileName}).`;
+
+    const updated = await repo.updateAgreementWithLock({
+      id: ag.id,
+      expectedRowVersion: parsed.data.expectedRowVersion,
+      nextStatus: parsed.data.targetStatus,
+      marksSigned,
+      newVersionFile: parsed.data.newFileName
+        ? {
+            fileName: parsed.data.newFileName,
+            note: parsed.data.note || "Cập nhật phiên bản tài liệu",
+            uploadedBy: user.fullName,
+          }
+        : undefined,
+      log: {
+        id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        actorId: user.id,
+        actorName: user.fullName,
+        actorRole: user.role,
+        actorUnitId: user.unitId,
+        action: parsed.data.targetStatus ? "TRANSITION_AGREEMENT" : "UPLOAD_VERSION",
+        entityType: "AGREEMENT",
+        entityId: ag.id,
+        summary,
+        createdAt: new Date().toISOString(),
+      },
     });
-    ag.updatedAt = new Date().toISOString();
-    addAuditLog(user, {
-      action: "UPLOAD_VERSION",
-      entityType: "AGREEMENT",
-      entityId: ag.id,
-      summary: `Tải lên phiên bản v${nextVersion} cho thỏa thuận ${ag.code} (${parsed.data.newFileName}).`,
-    }, store);
+
+    return NextResponse.json({ agreement: updated });
+  } catch (err) {
+    const { status, body } = getErrorPayload(err);
+    return NextResponse.json(body, { status });
   }
-
-  // Chuyển trạng thái theo state machine
-  if (parsed.data.targetStatus) {
-    const check = canTransitionAgreement(user, ag, parsed.data.targetStatus);
-    if (!check.allowed) {
-      return NextResponse.json({ error: check.reason }, { status: 403 });
-    }
-    const prev = ag.status;
-    ag.status = parsed.data.targetStatus;
-    if (check.rule?.marksSigned) {
-      ag.isSigned = true;
-      ag.signedDate = ag.signedDate || new Date().toISOString().slice(0, 10);
-    }
-    ag.updatedAt = new Date().toISOString();
-
-    addAuditLog(user, {
-      action: "TRANSITION_AGREEMENT",
-      entityType: "AGREEMENT",
-      entityId: ag.id,
-      summary: `Chuyển trạng thái ${ag.code}: ${prev} → ${ag.status}${
-        parsed.data.note ? ` (${parsed.data.note})` : ""
-      }.`,
-    }, store);
-  }
-
-  await saveStore(store);
-  return NextResponse.json({ agreement: ag });
 }
 
 export async function DELETE(
   _req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { id } = await context.params;
-  const user = await getCurrentUser();
-  const store = await loadStore();
-  const idx = store.agreements.findIndex((a) => a.id === id);
+  try {
+    const { id } = await context.params;
+    const user = await requireAuth();
+    const repo = getRepository();
+    const store = await repo.listAllState();
+    const ag = store.agreements.find((a) => a.id === id);
 
-  if (idx === -1) {
-    return NextResponse.json({ error: "Không tìm thấy thỏa thuận." }, { status: 404 });
+    if (!ag) {
+      return NextResponse.json({ error: "Không tìm thấy thỏa thuận." }, { status: 404 });
+    }
+    if (!canViewRecord(user, ag)) {
+      return NextResponse.json({ error: "Không có quyền." }, { status: 403 });
+    }
+    const check = canDeleteAgreement(ag);
+    if (!check.allowed) {
+      return NextResponse.json({ error: check.reason }, { status: 409 });
+    }
+
+    await repo.deleteAgreement(ag.id, {
+      id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      actorId: user.id,
+      actorName: user.fullName,
+      actorRole: user.role,
+      actorUnitId: user.unitId,
+      action: "DELETE_DRAFT_AGREEMENT",
+      entityType: "AGREEMENT",
+      entityId: ag.id,
+      summary: `Xóa bản nháp thỏa thuận chưa ký: ${ag.code}.`,
+      createdAt: new Date().toISOString(),
+    });
+
+    return NextResponse.json({ deleted: true, id: ag.id });
+  } catch (err) {
+    const { status, body } = getErrorPayload(err);
+    return NextResponse.json(body, { status });
   }
-
-  const ag = store.agreements[idx];
-  if (!canViewRecord(user, ag)) {
-    return NextResponse.json({ error: "Không có quyền." }, { status: 403 });
-  }
-
-  const check = canDeleteAgreement(ag);
-  if (!check.allowed) {
-    return NextResponse.json({ error: check.reason }, { status: 409 });
-  }
-
-  store.agreements.splice(idx, 1);
-  addAuditLog(user, {
-    action: "DELETE_DRAFT_AGREEMENT",
-    entityType: "AGREEMENT",
-    entityId: ag.id,
-    summary: `Xóa bản nháp thỏa thuận chưa ký: ${ag.code}.`,
-  }, store);
-  await saveStore(store);
-
-  return NextResponse.json({ deleted: true, id: ag.id });
 }

@@ -17,13 +17,20 @@
   - Trạng thái: Hiệu quả `#157A5E`/`#E8F6F1`, Cần thúc đẩy `#B4690E`/`#FEF5E6`, Kém hiệu quả `#B9382C`/`#FDECEB`, Chưa đủ cơ sở `#4E6680`/`#EDF2F7`.
 - **Typography:** `Be Vietnam Pro` (weights 400–700) + `tabular-nums` cho mọi chỉ số, điểm số, ngày tháng.
 
-## ADR-003: Phân quyền theo vai trò và đơn vị (Server-side RBAC)
-- 4 vai trò cốt lõi:
-  - `ADMIN`: Quản trị toàn hệ thống, cấu hình trọng số, xem tất cả đơn vị, khôi phục dữ liệu DEMO.
-  - `BGH` (Ban Giám hiệu): Xem tổng quan toàn trường, phê duyệt thỏa thuận (`THAM_DINH` → `HIEU_LUC` / `TU_CHOI`).
-  - `HTPT` (Phòng KHCN & HTPT): Thẩm định thỏa thuận (`DE_XUAT` → `THAM_DINH`), quản lý nhắc hạn, cấu hình trọng số kỳ đánh giá.
-  - `DON_VI` (Cán bộ phụ trách đơn vị): Chỉ xem và thao tác trên dữ liệu công khai hoặc thuộc đơn vị của mình. Dữ liệu đánh dấu `han_che` (hạn chế) của đơn vị khác bị chặn ở máy chủ với HTTP `403`.
-- Phiên đăng nhập ký HMAC-SHA256 trong cookie `HttpOnly; SameSite=Lax`, có cơ chế tài khoản DEMO chuyển nhanh trên giao diện (có ghi rõ nhãn `DEMO`).
+## ADR-003: Phân quyền & xác thực mật khẩu bắt buộc ở máy chủ (Server-side Auth + RBAC)
+- 4 vai trò cốt lõi: `ADMIN`, `BGH`, `HTPT`, `DON_VI`.
+- **Bắt buộc đăng nhập bằng email + mật khẩu** qua `POST /api/auth/login`. Chưa đăng nhập → mọi API nghiệp vụ trả `HTTP 401`.
+- Đã loại bỏ hoàn toàn việc mặc định là Ban Giám hiệu và **vô hiệu hóa API đổi vai trò tự do** (`POST /api/session` trả `410 Gone`).
+- Mật khẩu băm bằng **`crypto.scrypt`** + salt ngẫu nhiên 16 byte, so sánh hằng thời gian (`crypto.timingSafeEqual`).
+- Mật khẩu tài khoản DEMO lấy hoàn toàn từ biến môi trường (`DEMO_DEFAULT_PASSWORD` hoặc `DEMO_*_PASSWORD`), **không** hardcode trong mã nguồn.
+- `SESSION_SECRET` trên `production` bắt buộc >= 16 ký tự; thiếu sẽ **dừng (throw Error)**, không dùng khóa dự phòng.
+
+## ADR-007: Lưu trữ quan hệ chuẩn trên Neon Postgres thay cho 1 ô JSON
+- Thay thế hoàn toàn bảng tạm `coophub_state` (1 ô JSON) bằng các bảng quan hệ chuẩn theo [`docs/schema.sql`](schema.sql): `units`, `users`, `partners`, `agreements`, `agreement_versions`, `reminders`, `commitments`, `evaluation_periods`, `partner_scores`, `audit_logs`, `system_meta`, `schema_migrations`.
+- Mọi thao tác ghi chạy trong **SQL transaction** (`BEGIN / COMMIT / ROLLBACK`) qua `Pool` của `@neondatabase/serverless`.
+- Chống ghi đè khi hai người cập nhật cùng lúc bằng cột `row_version` (**optimistic locking**), trả `HTTP 409 Conflict`.
+- Khi ghi DB lỗi, hệ thống **báo lỗi rõ ràng (`HTTP 503`)**, tuyệt đối không nuốt lỗi hay âm thầm fallback sang dữ liệu tạm.
+- Xem chi tiết kiến trúc thực tế tại [`docs/architecture.md`](architecture.md).
 
 ## ADR-004: Quy trình trạng thái thỏa thuận (State Machine)
 - Luồng hợp lệ:

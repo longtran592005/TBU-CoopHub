@@ -9,7 +9,7 @@ interface AuditAndGuideViewProps {
   units: Unit[];
   currentUser: User;
   lastResetAt: string;
-  storageMode?: "neon-postgres" | "memory-demo";
+  storageMode?: "neon-postgres" | "memory-relational";
   onRefresh: () => Promise<void>;
   onToast: (message: string, tone?: "ok" | "error") => void;
 }
@@ -70,7 +70,7 @@ export function AuditAndGuideView({
             </button>
           ) : (
             <span className="text-xs text-[#647C99]">
-              Chuyển sang vai trò ADMIN để hiện nút khôi phục dữ liệu DEMO.
+              Đăng nhập bằng tài khoản ADMIN để hiện nút khôi phục dữ liệu DEMO.
             </span>
           )}
         </div>

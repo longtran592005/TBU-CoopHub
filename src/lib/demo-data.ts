@@ -19,6 +19,25 @@ function daysFromNowISO(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/**
+ * Lấy mật khẩu tài khoản DEMO hoàn toàn từ biến môi trường.
+ * TUYỆT ĐỐI không gán mật khẩu mặc định cố định trong mã nguồn.
+ */
+export function getDemoUserPasswordFromEnv(userId: string): string | undefined {
+  const map: Record<string, string> = {
+    "user-admin": "DEMO_ADMIN_PASSWORD",
+    "user-bgh": "DEMO_BGH_PASSWORD",
+    "user-htpt": "DEMO_HTPT_PASSWORD",
+    "user-cntt": "DEMO_CNKT_PASSWORD",
+    "user-ktqt": "DEMO_KTL_PASSWORD",
+  };
+  const specificKey = map[userId];
+  const specific = specificKey ? process.env[specificKey]?.trim() : undefined;
+  if (specific) return specific;
+  const shared = process.env.DEMO_DEFAULT_PASSWORD?.trim();
+  return shared || undefined;
+}
+
 export function createDemoStore(): CoopHubStore {
   const nowIso = new Date().toISOString();
 
@@ -249,6 +268,7 @@ export function createDemoStore(): CoopHubStore {
       expiryDate: daysFromNowISO(24), // <= 30 days reminder
       isSigned: true,
       version: 2,
+      rowVersion: 1,
       summary: "Tiếp nhận 60 sinh viên thực tập/năm, đồng giảng dạy 3 học phần thực chiến và cấp 10 suất học bổng.",
       createdBy: "user-cntt",
       updatedAt: nowIso,
@@ -286,6 +306,7 @@ export function createDemoStore(): CoopHubStore {
       expiryDate: daysFromNowISO(52), // <= 60 days reminder
       isSigned: true,
       version: 1,
+      rowVersion: 1,
       summary: "Trao đổi 8 sinh viên/năm, đồng công bố 2 bài báo khoa học quốc tế và tổ chức seminar trực tuyến hàng quý.",
       createdBy: "user-htpt",
       updatedAt: nowIso,
@@ -314,6 +335,7 @@ export function createDemoStore(): CoopHubStore {
       expiryDate: daysFromNowISO(82), // <= 90 days reminder
       isSigned: true,
       version: 1,
+      rowVersion: 1,
       summary: "Thỏa thuận hạn chế của Khoa CNTT về thử nghiệm nền tảng dữ liệu học thuật và bảo mật.",
       createdBy: "user-cntt",
       updatedAt: nowIso,
@@ -342,6 +364,7 @@ export function createDemoStore(): CoopHubStore {
       expiryDate: daysFromNowISO(320),
       isSigned: true,
       version: 1,
+      rowVersion: 1,
       summary: "Hồ sơ hạn chế của Khoa Kinh tế: tài trợ 50 triệu/năm và ưu tiên phỏng vấn sinh viên giỏi.",
       createdBy: "user-ktqt",
       updatedAt: nowIso,
@@ -370,6 +393,7 @@ export function createDemoStore(): CoopHubStore {
       expiryDate: daysFromNowISO(730),
       isSigned: false,
       version: 1,
+      rowVersion: 1,
       summary: "Đề xuất mở rộng 5 suất học bổng thạc sĩ mỗi năm và trại hè văn hóa 3 tuần.",
       createdBy: "user-htpt",
       updatedAt: nowIso,
@@ -398,6 +422,7 @@ export function createDemoStore(): CoopHubStore {
       expiryDate: daysFromNowISO(365),
       isSigned: false,
       version: 1,
+      rowVersion: 1,
       summary: "Hội thảo khoa học toàn quốc dự kiến 150 đại biểu, xuất bản kỷ yếu có chỉ số ISBN.",
       createdBy: "user-ktqt",
       updatedAt: nowIso,
@@ -426,6 +451,7 @@ export function createDemoStore(): CoopHubStore {
       expiryDate: daysFromNowISO(1095),
       isSigned: false,
       version: 1,
+      rowVersion: 1,
       summary: "Bản nháp thỏa thuận tài trợ 12 bộ kit thực hành IoT và tập huấn 4 giảng viên.",
       createdBy: "user-cntt",
       updatedAt: nowIso,
@@ -444,6 +470,7 @@ export function createDemoStore(): CoopHubStore {
       expiryDate: daysFromNowISO(685),
       isSigned: true,
       version: 1,
+      rowVersion: 1,
       summary: "Mới ký kết, đang xây dựng kế hoạch hoạt động và chưa có đủ số liệu đánh giá.",
       createdBy: "user-ktqt",
       updatedAt: nowIso,
@@ -477,6 +504,7 @@ export function createDemoStore(): CoopHubStore {
       verified: true,
       verifiedBy: "ThS. Lê Thị Thu Hà (DEMO)",
       updatedAt: nowIso,
+      rowVersion: 1,
       isDemo: true,
     },
     {
@@ -493,6 +521,7 @@ export function createDemoStore(): CoopHubStore {
       verified: true,
       verifiedBy: "ThS. Lê Thị Thu Hà (DEMO)",
       updatedAt: nowIso,
+      rowVersion: 1,
       isDemo: true,
     },
     {
@@ -509,6 +538,7 @@ export function createDemoStore(): CoopHubStore {
       verified: true,
       verifiedBy: "ThS. Lê Thị Thu Hà (DEMO)",
       updatedAt: nowIso,
+      rowVersion: 1,
       isDemo: true,
     },
     {
@@ -525,6 +555,7 @@ export function createDemoStore(): CoopHubStore {
       verified: true,
       verifiedBy: "TS. Phạm Đức Anh (DEMO)",
       updatedAt: nowIso,
+      rowVersion: 1,
       isDemo: true,
     },
     {
@@ -540,6 +571,7 @@ export function createDemoStore(): CoopHubStore {
       evidenceNote: "Chứng từ đợt 1, chờ hoàn thiện danh sách đợt 2 (DEMO).",
       verified: false,
       updatedAt: nowIso,
+      rowVersion: 1,
       isDemo: true,
     },
     {
@@ -555,6 +587,7 @@ export function createDemoStore(): CoopHubStore {
       evidenceNote: "Mới nhận 8 tóm tắt đề tài từ giảng viên (DEMO).",
       verified: false,
       updatedAt: nowIso,
+      rowVersion: 1,
       isDemo: true,
     },
     {
@@ -570,6 +603,7 @@ export function createDemoStore(): CoopHubStore {
       evidenceNote: "Chưa đến kỳ nộp báo cáo minh chứng.",
       verified: false,
       updatedAt: nowIso,
+      rowVersion: 1,
       isDemo: true,
     },
   ];

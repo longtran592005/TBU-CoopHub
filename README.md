@@ -3,7 +3,8 @@
 Hệ thống quản lý và đánh giá hiệu quả hợp tác trong và ngoài nước của **Trường Đại học Thái Bình**, đo chuỗi cốt lõi: **Cam kết → Hoạt động → Kết quả → Tác động**.
 
 - **Bản triển khai trực tuyến:** [https://tbu-coophub.vercel.app/](https://tbu-coophub.vercel.app/)
-- **Cơ sở dữ liệu:** Hỗ trợ lưu trữ bền vững tự động qua **Neon Postgres (`sin1`)** khi có biến môi trường `DATABASE_URL` hoặc `POSTGRES_URL` (tự tạo bảng `coophub_state` khi chạy lần đầu); tự động chuyển về bộ nhớ `DEMO` khi chạy cục bộ không cấu hình DB.
+- **Cơ sở dữ liệu:** **Neon Postgres (`sin1`)** theo schema quan hệ chuẩn tại [`docs/schema.sql`](docs/schema.sql) (đã gỡ bỏ bảng JSON đơn `coophub_state` cũ). Có migration trong transaction (`npm run db:migrate`) và kiểm soát đồng thời `row_version` (`HTTP 409 Conflict`).
+- **Tài liệu kiến trúc thực tế:** Xem [`docs/architecture.md`](docs/architecture.md) và [`docs/decisions.md`](docs/decisions.md).
 
 Thiết kế ưu tiên **tông màu xanh dương dịu mắt và trắng**, font tiếng Việt `Be Vietnam Pro`, tối ưu cho cả máy tính và điện thoại, và **tương thích trực tiếp với Vercel** (zero-config deployment).
 
@@ -51,13 +52,20 @@ Hoặc chạy bằng Docker Compose:
 docker compose up --build
 ```
 
+## Biến môi trường bắt buộc trên Vercel (Production)
+Sao chép mẫu từ [`.env.example`](.env.example):
+- `SESSION_SECRET`: chuỗi ngẫu nhiên tối thiểu **16 ký tự** (**bắt buộc**, thiếu sẽ dừng ứng dụng, không có khóa dự phòng).
+- `DATABASE_URL`: chuỗi kết nối Neon Postgres (`sin1`). Sau khi tạo DB, chạy `npm run db:migrate` (hoặc migration sẽ tự chạy an toàn trong transaction ở lần gọi đầu tiên).
+- `DEMO_DEFAULT_PASSWORD` (hoặc đặt riêng từng biến `DEMO_ADMIN_PASSWORD`, `DEMO_BGH_PASSWORD`, `DEMO_HTPT_PASSWORD`, `DEMO_CNKT_PASSWORD`, `DEMO_KTL_PASSWORD`): mật khẩu cho các tài khoản DEMO. Không có mật khẩu mặc định trong mã nguồn.
+
 ## Kiểm thử & đánh giá
 
 ```bash
-npm test          # Chạy bộ test phân quyền, workflow, nhắc hạn, công thức chấm điểm, AI guardrails
-npm run eval:ai   # Đo Precision / Recall / F1 cho bộ trích xuất AI mẫu
-npm run typecheck # Kiểm tra kiểu TypeScript
-npm run build     # Build sản xuất (tương thích Vercel)
+npm run db:migrate # Chạy migration quan hệ trên DATABASE_URL (trong transaction)
+npm test           # Test chấm điểm, RBAC, workflow, auth 401, SESSION_SECRET, concurrency 409
+npm run eval:ai    # Đo Precision / Recall / F1 cho bộ trích xuất AI mẫu
+npm run typecheck  # Kiểm tra kiểu TypeScript
+npm run build      # Build sản xuất (tương thích Vercel)
 ```
 
 ## Triển khai trên Vercel
