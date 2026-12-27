@@ -33,6 +33,7 @@ import { AiAssistantView } from "./AiAssistantView";
 import { AuditAndGuideView } from "./AuditAndGuideView";
 import { FloatingAiChat } from "./FloatingAiChat";
 import { LoginView } from "./LoginView";
+import { DashboardSkeleton, ErrorBanner } from "./StateFeedback";
 
 type TabKey =
   | "dashboard"
@@ -121,14 +122,7 @@ export function CoopHubClient() {
   }
 
   if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F5F8FC] p-6">
-        <div className="rounded-2xl border border-[#DCE6F2] bg-white px-8 py-6 text-center">
-          <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-[#DCE6F2] border-t-[#1B5AA6]" />
-          <p className="text-sm font-medium text-[#0F2744]">Đang kiểm tra phiên đăng nhập...</p>
-        </div>
-      </div>
-    );
+    return <DashboardSkeleton />;
   }
 
   if (unauthenticated) {
@@ -137,24 +131,15 @@ export function CoopHubClient() {
 
   if (serverError || !data) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F5F8FC] p-6">
-        <div className="max-w-md rounded-2xl border border-[#F3CCC8] bg-white p-6 text-center">
-          <h2 className="text-base font-semibold text-[#9B2F24]">
-            Lỗi kết nối hệ thống
-          </h2>
-          <p className="mt-2 text-sm text-[#435B78]">
-            {serverError || "Không tải được dữ liệu."}
-          </p>
-          <button
-            type="button"
-            onClick={() => {
+      <div className="flex min-h-screen items-center justify-center bg-[#F4F8FC] p-4 sm:p-6">
+        <div className="w-full max-w-lg">
+          <ErrorBanner
+            message={serverError || "Không tải được dữ liệu từ máy chủ."}
+            onRetry={() => {
               setLoading(true);
               fetchState().finally(() => setLoading(false));
             }}
-            className="mt-4 rounded-xl bg-[#1B5AA6] px-4 py-2 text-sm font-medium text-white hover:bg-[#154988]"
-          >
-            Thử lại
-          </button>
+          />
         </div>
       </div>
     );
@@ -238,7 +223,7 @@ export function CoopHubClient() {
   );
 
   return (
-    <div className="flex min-h-screen bg-[#F5F8FC] text-[#0F2744]">
+    <div className="flex min-h-screen w-full overflow-x-hidden bg-[#F4F8FC] text-[#0E243E]">
       {/* Sidebar desktop */}
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-[#DCE6F2] lg:block">
         {sidebarContent}

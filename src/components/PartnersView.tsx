@@ -11,6 +11,7 @@ import {
   User,
 } from "@/lib/types";
 import { AccessBadge } from "./StatusBadges";
+import { EmptyState } from "./StateFeedback";
 
 interface PartnersViewProps {
   partners: Partner[];
@@ -198,9 +199,16 @@ export function PartnersView({
       </div>
 
       {filtered.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-[#C7DAEF] bg-white p-8 text-center text-sm text-[#5A7290]">
-          Không tìm thấy đối tác phù hợp với bộ lọc hiện tại.
-        </div>
+        <EmptyState
+          title="Không tìm thấy đối tác"
+          description="Thử xóa bộ lọc hoặc tìm kiếm bằng từ khóa khác."
+          actionLabel="Đặt lại bộ lọc"
+          onAction={() => {
+            setQuery("");
+            setScopeFilter("ALL");
+            setTypeFilter("ALL");
+          }}
+        />
       ) : null}
 
       {/* Modal thêm đối tác */}

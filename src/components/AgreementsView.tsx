@@ -3,6 +3,9 @@
 import { useState } from "react";
 import {
   BellRing,
+  CalendarClock,
+  CheckCircle2,
+  Circle,
   FileText,
   History,
   Lock,
@@ -21,6 +24,7 @@ import {
 import { PendingReminder } from "@/lib/reminders";
 import { getAvailableTransitions } from "@/lib/workflow";
 import { AccessBadge, StatusBadge } from "./StatusBadges";
+import { EmptyState } from "./StateFeedback";
 
 const WORKFLOW_STEPS: Array<{ key: AgreementStatus; label: string }> = [
   { key: "NHAP", label: "Nháp" },
@@ -275,9 +279,12 @@ export function AgreementsView({
             );
           })}
           {filtered.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[#C7DAEF] bg-white p-6 text-center text-sm text-[#5A7290]">
-              Chưa có thỏa thuận ở trạng thái này.
-            </div>
+            <EmptyState
+              title="Chưa có thỏa thuận"
+              description="Không tìm thấy thỏa thuận nào ở trạng thái bạn vừa lọc."
+              actionLabel="Tạo đề xuất mới"
+              onAction={() => setShowCreate(true)}
+            />
           ) : null}
         </div>
 
@@ -320,38 +327,71 @@ export function AgreementsView({
                 )}
               </div>
 
-              {/* Thanh tiến trình quy trình */}
-              <div className="rounded-xl bg-[#F7FAFE] p-4">
-                <p className="mb-3 text-xs font-semibold text-[#435B78]">
-                  Tiến trình phê duyệt
-                </p>
-                <div className="grid grid-cols-4 gap-2">
+              {/* Dòng thời gian thỏa thuận (Timeline) */}
+              <div className="rounded-2xl border border-[#DCE6F2] bg-[#F8FBFF] p-4">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-[#0E243E]">
+                    <CalendarClock className="h-4 w-4 text-[#16529A]" aria-hidden="true" />
+                    Dòng thời gian vòng đời thỏa thuận
+                  </p>
+                  <span className="tabular-nums text-[11px] text-[#5B7492]">
+                    Phiên bản dữ liệu: r{selected.rowVersion}
+                  </span>
+                </div>
+
+                <ol className="relative space-y-3 border-l-2 border-[#CFE0F4] pl-5">
                   {WORKFLOW_STEPS.map((step, i) => {
                     const currentIdx = WORKFLOW_STEPS.findIndex(
                       (s) => s.key === selected.status
                     );
-                    const done =
+                    const reached =
                       selected.status === "GIA_HAN"
                         ? true
                         : currentIdx >= i && currentIdx !== -1;
+                    const isCurrent = selected.status === step.key;
+                    const subText =
+                      step.key === "NHAP"
+                        ? `Khởi tạo hồ sơ (${getUnitName(selected.unitId)})`
+                        : step.key === "DE_XUAT"
+                        ? "Đơn vị gửi đề xuất lên Phòng KHCN & HTPT"
+                        : step.key === "THAM_DINH"
+                        ? "Phòng KHCN & HTPT rà soát nội dung và tính pháp lý"
+                        : selected.signedDate
+                        ? `Đã ký ngày ${selected.signedDate}${selected.expiryDate ? ` — hiệu lực đến ${selected.expiryDate}` : ""}`
+                        : "Ban Giám hiệu phê duyệt đưa vào hiệu lực";
+
                     return (
-                      <div key={step.key} className="text-center">
-                        <div
-                          className={`mx-auto mb-1.5 h-2 rounded-full ${
-                            done ? "bg-[#1B5AA6]" : "bg-[#DCE6F2]"
-                          }`}
-                        />
+                      <li key={step.key} className="relative">
                         <span
-                          className={`text-xs font-medium ${
-                            done ? "text-[#1B5AA6]" : "text-[#7A92AE]"
+                          className={`absolute top-0.5 -left-[27px] flex h-4 w-4 items-center justify-center rounded-full bg-white ${
+                            reached ? "text-[#16529A]" : "text-[#A7BDD6]"
                           }`}
                         >
-                          {step.label}
+                          {reached ? (
+                            <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Circle className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
                         </span>
-                      </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`text-xs font-semibold ${
+                              reached ? "text-[#0E243E]" : "text-[#6D85A0]"
+                            }`}
+                          >
+                            {step.label}
+                          </span>
+                          {isCurrent ? (
+                            <span className="rounded-full bg-[#16529A] px-2 py-0.5 text-[10px] font-medium text-white">
+                              Bước hiện tại
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="mt-0.5 text-xs text-[#5B7492]">{subText}</p>
+                      </li>
                     );
                   })}
-                </div>
+                </ol>
               </div>
 
               <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">

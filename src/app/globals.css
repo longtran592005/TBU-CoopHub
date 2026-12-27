@@ -1,31 +1,32 @@
 @import "tailwindcss";
 
 :root {
-  /* Tông màu dịu mắt — Xanh dương & Trắng (TBU CoopHub) */
-  --bg-canvas: #f5f8fc;
+  /* Bảng màu dịu mắt — Xanh dương học thuật & Trắng (TBU CoopHub) */
+  --bg-canvas: #f4f8fc;
   --surface: #ffffff;
-  --surface-tinted: #ecf3fb;
-  --surface-hover: #f0f5fb;
-  --border-subtle: #dce6f2;
-  --border-strong: #c2d4e8;
+  --surface-tinted: #ebf3fc;
+  --surface-hover: #f0f6fd;
+  --border-subtle: #dae5f2;
+  --border-strong: #bfd2e7;
 
-  --brand-primary: #1b5aa6;
-  --brand-primary-hover: #154988;
-  --brand-sky: #3b82c4;
+  --brand-deep: #0c3362;
+  --brand-primary: #16529a;
+  --brand-primary-hover: #124380;
+  --brand-sky: #3680c9;
   --brand-soft: #e3eefb;
 
-  --ink-primary: #0f2744;
-  --ink-secondary: #435b78;
-  --ink-muted: #647c99;
+  --ink-primary: #0e243e;
+  --ink-secondary: #3d5673;
+  --ink-muted: #5b7492;
 
-  /* Trạng thái dịu mắt, hài hòa xanh - trắng */
-  --ok-text: #157a5e;
-  --ok-bg: #e8f6f1;
-  --warn-text: #a55e0a;
-  --warn-bg: #fef5e6;
-  --danger-text: #b2382c;
+  /* Trạng thái dịu mắt, độ tương phản đạt WCAG AA */
+  --ok-text: #147257;
+  --ok-bg: #e7f6f1;
+  --warn-text: #9c5708;
+  --warn-bg: #fef5e5;
+  --danger-text: #a93328;
   --danger-bg: #fdeceb;
-  --neutral-text: #49627e;
+  --neutral-text: #46607c;
   --neutral-bg: #edf2f7;
 }
 
@@ -37,6 +38,7 @@ html,
 body {
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -45,13 +47,55 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Focus ring dễ thấy, thân thiện bàn phím */
+/* Họa tiết lưới kiến trúc rất nhẹ cho nền xanh học thuật (không dùng logo giả) */
+.tbu-hero-grid {
+  background-color: #0c3362;
+  background-image:
+    radial-gradient(circle at 85% 15%, rgba(54, 128, 201, 0.34) 0%, transparent 45%),
+    radial-gradient(circle at 12% 88%, rgba(27, 90, 166, 0.38) 0%, transparent 48%),
+    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: auto, auto, 38px 38px, 38px 38px;
+}
+
+/* Hiệu ứng xuất hiện nhẹ, tinh tế cho chuyển màn hình */
+@keyframes softReveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-soft-reveal {
+  animation: softReveal 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Shimmer nhẹ cho trạng thái đang tải */
+@keyframes skeletonPulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.skeleton-bar {
+  background: linear-gradient(90deg, #e7f0fa 0%, #f1f6fc 50%, #e7f0fa 100%);
+  animation: skeletonPulse 1.5s ease-in-out infinite;
+}
+
+/* Focus ring rõ ràng cho điều hướng bàn phím */
 :focus-visible {
   outline: 2px solid var(--brand-sky);
   outline-offset: 2px;
 }
 
-/* Tôn trọng người dùng bật giảm chuyển động */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -62,7 +106,6 @@ body {
   }
 }
 
-/* Thanh cuộn tinh tế */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -73,10 +116,10 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cddbee;
+  background: #c7d7ea;
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #a9c1de;
+  background: #9eb8d6;
 }
