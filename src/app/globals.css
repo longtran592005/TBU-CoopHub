@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+:root {
+  /* Tông màu dịu mắt — Xanh dương & Trắng (TBU CoopHub) */
+  --bg-canvas: #f5f8fc;
+  --surface: #ffffff;
+  --surface-tinted: #ecf3fb;
+  --surface-hover: #f0f5fb;
+  --border-subtle: #dce6f2;
+  --border-strong: #c2d4e8;
+
+  --brand-primary: #1b5aa6;
+  --brand-primary-hover: #154988;
+  --brand-sky: #3b82c4;
+  --brand-soft: #e3eefb;
+
+  --ink-primary: #0f2744;
+  --ink-secondary: #435b78;
+  --ink-muted: #647c99;
+
+  /* Trạng thái dịu mắt, hài hòa xanh - trắng */
+  --ok-text: #157a5e;
+  --ok-bg: #e8f6f1;
+  --warn-text: #a55e0a;
+  --warn-bg: #fef5e6;
+  --danger-text: #b2382c;
+  --danger-bg: #fdeceb;
+  --neutral-text: #49627e;
+  --neutral-bg: #edf2f7;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Focus ring dễ thấy, thân thiện bàn phím */
+:focus-visible {
+  outline: 2px solid var(--brand-sky);
+  outline-offset: 2px;
+}
+
+/* Tôn trọng người dùng bật giảm chuyển động */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Thanh cuộn tinh tế */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cddbee;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #a9c1de;
+}
