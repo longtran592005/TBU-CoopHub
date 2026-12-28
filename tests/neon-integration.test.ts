@@ -56,7 +56,7 @@ describe.skipIf(!shouldRun)("Neon Integration Test (nhánh TEST riêng)", () => 
       client.release();
       await pool.end();
     }
-  });
+  }, 60_000);
 
   it("restoreFullBackup rollback toàn bộ (dữ liệu + quỹ + tệp cũ còn nguyên) khi lỗi ghi tệp minh chứng", async () => {
     const prevDbUrl = process.env.DATABASE_URL;
@@ -102,5 +102,5 @@ describe.skipIf(!shouldRun)("Neon Integration Test (nhánh TEST riêng)", () => 
       if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = prevDbUrl;
     }
-  });
+  }, 60_000);
 });
