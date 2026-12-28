@@ -3,10 +3,14 @@ import { createDemoStore, getDemoUserPasswordFromEnv } from "../demo-data";
 import { ConflictError, DatabaseError, ForbiddenError, isAppError, ValidationError } from "../errors";
 import {
   deletePrivateEvidenceFileMemory,
+  listAllPrivateEvidenceFiles,
+  restorePrivateEvidenceFiles,
   savePrivateEvidenceFileMemory,
   StoredEvidenceFile,
 } from "../file-storage";
 import { getQuarterFromDate } from "../format";
+import { ScholarshipFund } from "../funds";
+import { listFunds, replaceAllFunds } from "../funds-store";
 import { hashPassword } from "../password";
 import { computePartnerScoreFromChain, validateWeights } from "../scoring";
 import {
@@ -34,6 +38,84 @@ import { MIGRATIONS } from "./migrations";
 
 export interface UserWithPassword extends User {
   passwordHash: string;
+}
+
+export interface BackupEvidenceFile {
+  evidenceId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  contentBase64: string;
+}
+
+export interface RestoreBackupResult {
+  units: number;
+  users: number;
+  partners: number;
+  agreements: number;
+  commitments: number;
+  activities: number;
+  evidences: number;
+  rubricEvaluations: number;
+  periods: number;
+  funds: number;
+  evidenceFiles: number;
+}
+
+export function validateBackupIntegrity(params: {
+  data: CoopHubStore;
+  funds: ScholarshipFund[];
+  evidenceFiles: BackupEvidenceFile[];
+}): void {
+  const { data, funds, evidenceFiles } = params;
+  if (!data || typeof data !== "object") {
+    throw new ValidationError("Bản sao lưu thiếu đối tượng dữ liệu nghiệp vụ (data).");
+  }
+  const requiredTables: Array<keyof CoopHubStore> = [
+    "units",
+    "users",
+    "partners",
+    "agreements",
+    "commitments",
+    "activities",
+    "evidences",
+    "periods",
+  ];
+  for (const key of requiredTables) {
+    if (!Array.isArray(data[key])) {
+      throw new ValidationError(`Bản sao lưu thiếu bảng bắt buộc: ${String(key)}.`);
+    }
+  }
+  if (!Array.isArray(funds)) {
+    throw new ValidationError("Bản sao lưu thiếu bảng bắt buộc: funds.");
+  }
+  if (!Array.isArray(evidenceFiles)) {
+    throw new ValidationError("Bản sao lưu thiếu bảng bắt buộc: evidenceFiles.");
+  }
+
+  const fileMap = new Map<string, BackupEvidenceFile>();
+  for (const f of evidenceFiles) {
+    if (!f || !f.evidenceId || !f.contentBase64 || f.contentBase64.trim().length === 0) {
+      throw new ValidationError(
+        `Tệp minh chứng trong bản sao lưu bị rỗng hoặc thiếu mã: ${f?.evidenceId || "(trống)"}.`
+      );
+    }
+    fileMap.set(f.evidenceId, f);
+  }
+
+  const missingIds: string[] = [];
+  for (const ev of data.evidences) {
+    if (!fileMap.has(ev.id)) {
+      missingIds.push(ev.id);
+    }
+  }
+  if (missingIds.length > 0) {
+    throw new ValidationError(
+      `Bản sao lưu thiếu tệp minh chứng cho các mã: ${missingIds.slice(0, 5).join(", ")}${
+        missingIds.length > 5 ? ` (và ${missingIds.length - 5} tệp khác)` : ""
+      }. Đã hủy khôi phục trước khi xóa dữ liệu.`
+    );
+  }
 }
 
 export interface RateLimitStatus {
@@ -142,19 +224,12 @@ export interface CoopHubRepository {
   resetDemoData(actor: User): Promise<string>;
   restoreFullBackup(params: {
     data: CoopHubStore;
+    funds: ScholarshipFund[];
+    evidenceFiles: BackupEvidenceFile[];
     actor: User;
-    simulateFailure?: boolean;
-  }): Promise<{
-    units: number;
-    users: number;
-    partners: number;
-    agreements: number;
-    commitments: number;
-    activities: number;
-    evidences: number;
-    rubricEvaluations: number;
-    periods: number;
-  }>;
+    /** Chỉ dùng trong test nội bộ để kiểm chứng rollback, KHÔNG nhận từ HTTP API công khai */
+    __testFailOnStep?: "AFTER_AGREEMENTS" | "ON_EVIDENCE_FILE";
+  }): Promise<RestoreBackupResult>;
 }
 
 function getDatabaseUrl(): string | undefined {
@@ -1487,11 +1562,15 @@ class NeonRelationalRepository implements CoopHubRepository {
 
   async restoreFullBackup(params: {
     data: CoopHubStore;
+    funds: ScholarshipFund[];
+    evidenceFiles: BackupEvidenceFile[];
     actor: User;
-    simulateFailure?: boolean;
-  }) {
+    __testFailOnStep?: "AFTER_AGREEMENTS" | "ON_EVIDENCE_FILE";
+  }): Promise<RestoreBackupResult> {
     await this.ensureMigratedAndSeeded();
-    const { data, actor, simulateFailure } = params;
+    const { data, funds, evidenceFiles, actor, __testFailOnStep } = params;
+    // Kiểm tra toàn vẹn TRƯỚC khi mở transaction / xóa bất kỳ dữ liệu nào
+    validateBackupIntegrity({ data, funds, evidenceFiles });
     const nowIso = new Date().toISOString();
 
     await withTransaction(async (client) => {
@@ -1505,9 +1584,9 @@ class NeonRelationalRepository implements CoopHubRepository {
       }
 
       await client.query(`
-        TRUNCATE TABLE reminders, agreement_versions, evidences, activities, rubric_evaluations,
-                       commitments, period_snapshots, partner_scores, agreements, partners,
-                       evaluation_periods, audit_logs
+        TRUNCATE TABLE reminders, agreement_versions, evidence_files, evidences, activities,
+                       rubric_evaluations, commitments, period_snapshots, partner_scores,
+                       scholarship_funds, agreements, partners, evaluation_periods, audit_logs
         CASCADE
       `);
 
@@ -1573,8 +1652,8 @@ class NeonRelationalRepository implements CoopHubRepository {
         }
       }
 
-      if (simulateFailure) {
-        throw new DatabaseError("Giả lập lỗi giữa chừng để kiểm tra rollback transaction.");
+      if (__testFailOnStep === "AFTER_AGREEMENTS") {
+        throw new DatabaseError("Lỗi kiểm thử sau khi ghi thỏa thuận (rollback toàn bộ).");
       }
 
       for (const cm of data.commitments) {
@@ -1598,6 +1677,32 @@ class NeonRelationalRepository implements CoopHubRepository {
           `INSERT INTO evidences (id, activity_id, commitment_id, agreement_id, partner_id, unit_id, title, file_name, contributed_value, uploaded_by_user_id, uploaded_by_name, uploaded_at, verified, verified_by_user_id, verified_by_name, verified_at, row_version, is_demo)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
           [ev.id, ev.activityId, ev.commitmentId, ev.agreementId, ev.partnerId, ev.unitId, ev.title, ev.fileName, ev.contributedValue, ev.uploadedByUserId, ev.uploadedByName, ev.uploadedAt, ev.verified, ev.verifiedByUserId ?? null, ev.verifiedByName ?? null, ev.verifiedAt ?? null, ev.rowVersion, ev.isDemo]
+        );
+      }
+
+      for (const f of funds) {
+        await client.query(
+          `INSERT INTO scholarship_funds (
+             id, partner_id, agreement_id, source_name, year,
+             committed_amount_vnd, disbursed_amount_vnd, recipient_count, purpose, is_demo, updated_at
+           )
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW())`,
+          [
+            f.id, f.partnerId, f.agreementId, f.sourceName, f.year,
+            f.committedAmountVnd, f.disbursedAmountVnd, f.recipientCount, f.purpose, Boolean(f.isDemo),
+          ]
+        );
+      }
+
+      for (const ef of evidenceFiles) {
+        if (__testFailOnStep === "ON_EVIDENCE_FILE") {
+          throw new DatabaseError("Lỗi kiểm thử khi ghi tệp minh chứng (rollback toàn bộ).");
+        }
+        const buf = Buffer.from(ef.contentBase64, "base64");
+        await client.query(
+          `INSERT INTO evidence_files (evidence_id, file_name, mime_type, size_bytes, content)
+           VALUES ($1,$2,$3,$4,$5)`,
+          [ef.evidenceId, ef.fileName, ef.mimeType, buf.length, buf]
         );
       }
 
@@ -1638,7 +1743,7 @@ class NeonRelationalRepository implements CoopHubRepository {
         action: "RESTORE_BACKUP",
         entityType: "SYSTEM",
         entityId: "full-backup",
-        summary: `${actor.fullName} đã khôi phục toàn bộ dữ liệu nghiệp vụ từ bản sao lưu (giữ nguyên mật khẩu hiện có).`,
+        summary: `${actor.fullName} đã khôi phục toàn bộ dữ liệu nghiệp vụ, ${funds.length} quỹ và ${evidenceFiles.length} tệp minh chứng trong một transaction (giữ nguyên mật khẩu hiện có).`,
         createdAt: nowIso,
       });
     });
@@ -1653,6 +1758,8 @@ class NeonRelationalRepository implements CoopHubRepository {
       evidences: data.evidences.length,
       rubricEvaluations: (data.rubricEvaluations || []).length,
       periods: data.periods.length,
+      funds: funds.length,
+      evidenceFiles: evidenceFiles.length,
     };
   }
 }
@@ -2185,13 +2292,20 @@ export class MemoryRelationalRepository implements CoopHubRepository {
 
   async restoreFullBackup(params: {
     data: CoopHubStore;
+    funds: ScholarshipFund[];
+    evidenceFiles: BackupEvidenceFile[];
     actor: User;
-    simulateFailure?: boolean;
-  }) {
-    const { data, actor, simulateFailure } = params;
-    // Tạo bản chụp để rollback nếu có lỗi giữa chừng
+    __testFailOnStep?: "AFTER_AGREEMENTS" | "ON_EVIDENCE_FILE";
+  }): Promise<RestoreBackupResult> {
+    const { data, funds, evidenceFiles, actor, __testFailOnStep } = params;
+    // Kiểm tra toàn vẹn TRƯỚC khi sửa bất kỳ dữ liệu nào
+    validateBackupIntegrity({ data, funds, evidenceFiles });
+
+    // Tạo bản chụp toàn bộ (store, passwordHashes, funds, evidenceFiles) để rollback nếu có lỗi
     const snapshot = structuredClone(this.store);
     const pwdSnapshot = new Map(this.passwordHashes);
+    const fundsSnapshot = structuredClone(await listFunds());
+    const filesSnapshot = structuredClone(await listAllPrivateEvidenceFiles());
     try {
       const nextStore = structuredClone(data);
       // Giữ nguyên passwordHash hiện có; tài khoản mới không có hash sẽ bị khóa fail-closed
@@ -2200,9 +2314,15 @@ export class MemoryRelationalRepository implements CoopHubRepository {
           this.passwordHashes.set(usr.id, "LOCKED_NO_ENV_PASSWORD");
         }
       }
-      if (simulateFailure) {
-        throw new DatabaseError("Giả lập lỗi giữa chừng để kiểm tra rollback.");
+      if (__testFailOnStep === "AFTER_AGREEMENTS") {
+        throw new DatabaseError("Lỗi kiểm thử sau khi ghi thỏa thuận (rollback toàn bộ).");
       }
+      await replaceAllFunds(funds);
+      if (__testFailOnStep === "ON_EVIDENCE_FILE") {
+        throw new DatabaseError("Lỗi kiểm thử khi ghi tệp minh chứng (rollback toàn bộ).");
+      }
+      await restorePrivateEvidenceFiles(evidenceFiles);
+
       this.store = nextStore;
       this.store.auditLogs.unshift({
         id: `log-restore-${Date.now()}`,
@@ -2213,7 +2333,7 @@ export class MemoryRelationalRepository implements CoopHubRepository {
         action: "RESTORE_BACKUP",
         entityType: "SYSTEM",
         entityId: "full-backup",
-        summary: `${actor.fullName} đã khôi phục toàn bộ dữ liệu nghiệp vụ từ bản sao lưu (giữ nguyên mật khẩu hiện có).`,
+        summary: `${actor.fullName} đã khôi phục toàn bộ dữ liệu nghiệp vụ, ${funds.length} quỹ và ${evidenceFiles.length} tệp minh chứng (giữ nguyên mật khẩu hiện có).`,
         createdAt: new Date().toISOString(),
       });
       return {
@@ -2226,11 +2346,18 @@ export class MemoryRelationalRepository implements CoopHubRepository {
         evidences: nextStore.evidences.length,
         rubricEvaluations: (nextStore.rubricEvaluations || []).length,
         periods: nextStore.periods.length,
+        funds: funds.length,
+        evidenceFiles: evidenceFiles.length,
       };
     } catch (err) {
-      // Rollback toàn bộ trạng thái và bảng băm mật khẩu
+      // Rollback toàn bộ store, mật khẩu, quỹ và tệp minh chứng
       this.store = snapshot;
       this.passwordHashes = pwdSnapshot;
+      await replaceAllFunds(fundsSnapshot);
+      for (const f of await listAllPrivateEvidenceFiles()) {
+        deletePrivateEvidenceFileMemory(f.evidenceId);
+      }
+      await restorePrivateEvidenceFiles(filesSnapshot);
       throw err;
     }
   }

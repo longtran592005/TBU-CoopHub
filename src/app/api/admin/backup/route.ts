@@ -1,21 +1,21 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
-import { getRepository } from "@/lib/db/repository";
+import { getRepository, validateBackupIntegrity } from "@/lib/db/repository";
 import { getErrorPayload } from "@/lib/errors";
 import { scholarshipFundSchema } from "@/lib/funds";
-import { listFunds, replaceAllFunds } from "@/lib/funds-store";
-import {
-  listAllPrivateEvidenceFiles,
-  restorePrivateEvidenceFiles,
-} from "@/lib/file-storage";
+import { listFunds } from "@/lib/funds-store";
+import { listAllPrivateEvidenceFiles } from "@/lib/file-storage";
 import { CoopHubStore } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-const restoreSchema = z.object({
-  data: z
-    .object({
+const restoreSchema = z
+  .object({
+    exportedAt: z.string().optional(),
+    exportedBy: z.string().optional(),
+    schemaVersion: z.string().optional(),
+    data: z.object({
       units: z.array(z.any()),
       users: z.array(z.any()),
       partners: z.array(z.any()),
@@ -30,22 +30,19 @@ const restoreSchema = z.object({
       reminders: z.array(z.any()).optional().default([]),
       auditLogs: z.array(z.any()).optional().default([]),
       lastResetAt: z.string().optional(),
-    })
-    .optional(),
-  funds: z.array(scholarshipFundSchema).optional(),
-  evidenceFiles: z
-    .array(
+    }),
+    funds: z.array(scholarshipFundSchema),
+    evidenceFiles: z.array(
       z.object({
         evidenceId: z.string().min(1),
         fileName: z.string().min(1),
         mimeType: z.string().min(1),
         sizeBytes: z.number().int().min(0),
-        contentBase64: z.string(),
+        contentBase64: z.string().min(1),
       })
-    )
-    .optional(),
-  simulateFailure: z.boolean().optional(),
-});
+    ),
+  })
+  .strict();
 
 /**
  * Sao lưu toàn bộ dữ liệu nghiệp vụ, quỹ học bổng và tệp minh chứng dạng JSON (chỉ ADMIN).
@@ -104,8 +101,9 @@ export async function GET() {
 }
 
 /**
- * Khôi phục toàn bộ dữ liệu nghiệp vụ trong một transaction (giữ nguyên mật khẩu hiện có),
- * cùng quỹ học bổng và tệp minh chứng. Lỗi sẽ rollback toàn bộ.
+ * Khôi phục toàn bộ dữ liệu nghiệp vụ (đối tác, thỏa thuận, cam kết, hoạt động,
+ * minh chứng, quỹ và tệp minh chứng) trong CÙNG MỘT transaction; lỗi ở bước nào cũng rollback.
+ * Giữ nguyên mật khẩu hiện có của người dùng.
  */
 export async function POST(req: Request) {
   try {
@@ -121,35 +119,35 @@ export async function POST(req: Request) {
     const parsed = restoreSchema.safeParse(json);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: "Tệp sao lưu không đúng định dạng.", issues: parsed.error.issues },
+        {
+          error:
+            "Tệp sao lưu thiếu bảng bắt buộc hoặc chứa trường không hợp lệ. Đã từ chối trước khi thay đổi dữ liệu.",
+          issues: parsed.error.issues,
+        },
         { status: 400 }
       );
     }
 
-    let restoredCounts: Record<string, number> | null = null;
-    if (parsed.data.data) {
-      restoredCounts = await getRepository().restoreFullBackup({
-        data: parsed.data.data as unknown as CoopHubStore,
-        actor: user,
-        simulateFailure: parsed.data.simulateFailure,
-      });
-    }
+    const typedStore = parsed.data.data as unknown as CoopHubStore;
+    // Kiểm tra đầy đủ tệp minh chứng trước khi mở transaction / xóa bất kỳ dữ liệu nào
+    validateBackupIntegrity({
+      data: typedStore,
+      funds: parsed.data.funds,
+      evidenceFiles: parsed.data.evidenceFiles,
+    });
 
-    let restoredFunds = 0;
-    let restoredFiles = 0;
-    if (parsed.data.funds) {
-      await replaceAllFunds(parsed.data.funds);
-      restoredFunds = parsed.data.funds.length;
-    }
-    if (parsed.data.evidenceFiles) {
-      restoredFiles = await restorePrivateEvidenceFiles(parsed.data.evidenceFiles);
-    }
+    const restoredCounts = await getRepository().restoreFullBackup({
+      data: typedStore,
+      funds: parsed.data.funds,
+      evidenceFiles: parsed.data.evidenceFiles,
+      actor: user,
+    });
 
     return NextResponse.json({
       ok: true,
       restoredCounts,
-      restoredFunds,
-      restoredFiles,
+      restoredFunds: restoredCounts.funds,
+      restoredFiles: restoredCounts.evidenceFiles,
     });
   } catch (err) {
     const { status, body } = getErrorPayload(err);

@@ -57,4 +57,50 @@ describe.skipIf(!shouldRun)("Neon Integration Test (nhánh TEST riêng)", () => 
       await pool.end();
     }
   });
+
+  it("restoreFullBackup rollback toàn bộ (dữ liệu + quỹ + tệp cũ còn nguyên) khi lỗi ghi tệp minh chứng", async () => {
+    const prevDbUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = testDbUrl!;
+    try {
+      const { getRepository } = await import("../src/lib/db/repository");
+      const { listFunds } = await import("../src/lib/funds-store");
+      const { listAllPrivateEvidenceFiles } = await import("../src/lib/file-storage");
+      const repo = getRepository();
+      const before = await repo.listAllState();
+      const admin = before.users.find((u) => u.role === "ADMIN")!;
+      const beforeFunds = await listFunds();
+      const beforeFiles = await listAllPrivateEvidenceFiles();
+
+      const fakeFiles = before.evidences.map((ev) => ({
+        evidenceId: ev.id,
+        fileName: ev.fileName || `${ev.id}.pdf`,
+        mimeType: "application/pdf",
+        sizeBytes: 12,
+        contentBase64: Buffer.from("%PDF-1.4\n%x\n", "ascii").toString("base64"),
+      }));
+
+      await expect(
+        repo.restoreFullBackup({
+          data: before,
+          funds: beforeFunds,
+          evidenceFiles: fakeFiles,
+          actor: admin,
+          __testFailOnStep: "ON_EVIDENCE_FILE",
+        })
+      ).rejects.toThrow(/rollback/i);
+
+      const after = await repo.listAllState();
+      expect(after.partners.map((p) => p.id).sort()).toEqual(before.partners.map((p) => p.id).sort());
+      expect(after.agreements.map((a) => a.id).sort()).toEqual(before.agreements.map((a) => a.id).sort());
+      expect(after.commitments.map((c) => c.id).sort()).toEqual(before.commitments.map((c) => c.id).sort());
+      expect(after.evidences.map((e) => e.id).sort()).toEqual(before.evidences.map((e) => e.id).sort());
+      expect((await listFunds()).map((f) => f.id).sort()).toEqual(beforeFunds.map((f) => f.id).sort());
+      expect((await listAllPrivateEvidenceFiles()).map((f) => f.evidenceId).sort()).toEqual(
+        beforeFiles.map((f) => f.evidenceId).sort()
+      );
+    } finally {
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
+    }
+  });
 });
